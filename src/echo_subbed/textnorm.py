@@ -6,6 +6,7 @@ import re
 import unicodedata
 from collections import Counter
 from functools import lru_cache
+from pathlib import Path
 
 from rapidfuzz.distance import Levenshtein
 
@@ -125,3 +126,35 @@ def number_spans(text: str) -> list[tuple[str, bool]]:
     if pos < len(text):
         spans.append((text[pos:], False))
     return spans
+
+
+@lru_cache(maxsize=None)
+def _jp_to_trad() -> dict[int, str]:
+    """Japanese-only character forms -> Traditional (辺 -> 邊, 斎 -> 齋, 沢 -> 澤).
+
+    Built from OpenCC's Japanese variants table, keeping only characters that
+    Traditional Chinese does not use itself (not in Big5), so valid Chinese
+    characters such as 欠, 台 and 才 are never touched.
+    """
+    import opencc
+
+    def big5(ch: str) -> bool:
+        try:
+            ch.encode("big5")
+            return True
+        except UnicodeEncodeError:
+            return False
+
+    table: dict[int, str] = {}
+    path = Path(opencc.__file__).parent / "dictionary" / "JPVariants.txt"
+    for line in path.read_text(encoding="utf-8").splitlines():
+        trad, _, rest = line.partition("\t")
+        jp = rest.split(" ")[0]
+        if len(trad) == 1 and len(jp) == 1 and trad != jp and big5(trad) and not big5(jp):
+            table.setdefault(ord(jp), trad)
+    return table
+
+
+def jp_to_traditional(text: str) -> str:
+    """Rewrite Japanese-form kanji as Traditional Chinese: 渡辺 -> 渡邊."""
+    return text.translate(_jp_to_trad())

@@ -16,8 +16,8 @@ from typing import Callable
 
 import numpy as np
 
-from .glossary import Glossary
-from .textnorm import number_spans, to_traditional, tokens
+from .glossary import Glossary, GlossaryFile
+from .textnorm import jp_to_traditional, number_spans, to_traditional, tokens
 
 log = logging.getLogger("echo_subbed")
 
@@ -63,16 +63,22 @@ class _Line:
 
 
 class Interpreter:
-    def __init__(self, asr, mt, glossary: Glossary | None = None, mode: str = "auto",
+    def __init__(self, asr, mt, glossary: Glossary | GlossaryFile | None = None, mode: str = "auto",
                  timing_log: Path | None = None, merge_gap_s: float = 2.0, max_merged_s: float = 16.0):
         self.asr, self.mt = asr, mt
-        self.glossary = glossary or Glossary()
+        self._glossary = glossary or Glossary()
         self.mode = mode
         self.timing_log = timing_log
         self.merge_gap_s = merge_gap_s  # resume within this long = same utterance (0 = never join)
         self.max_merged_s = max_merged_s  # a joined line never grows past this much audio
         self._next_id = 1
         self._open: dict[str, _Line] = {}
+
+    @property
+    def glossary(self) -> Glossary:
+        """The terms in force now (a GlossaryFile is re-read when it changes)."""
+        g = self._glossary
+        return g.current() if isinstance(g, GlossaryFile) else g
 
     def handle(self, audio: np.ndarray, emit: Callable[[dict], None], waited_ms: float = 0.0,
                mode: str | None = None, channel: str = "mic",
@@ -87,14 +93,16 @@ class Interpreter:
             (same id, "revised": True) instead of starting a new one.
         """
         mode = mode or self.mode  # read once: a key press mid-sentence applies to the next one
+        glossary = self.glossary
         if mode == "auto":
-            res = self.asr.transcribe(audio, pair=PAIR, hotwords=self.glossary.hotwords() or None)
+            res = self.asr.transcribe(audio, pair=PAIR, hotwords=glossary.hotwords() or None)
         else:
-            res = self.asr.transcribe(audio, lang=mode, hotwords=self.glossary.hotwords(mode) or None)
+            res = self.asr.transcribe(audio, lang=mode, hotwords=glossary.hotwords(mode) or None)
         lang = res.lang if res.lang in PAIR else PAIR[0]
         if is_noise(res.text, lang):
             return
         text = to_traditional(res.text) if lang == "zh" else res.text
+        text = glossary.correct(text, lang)  # e.g. whichever さいとう it wrote -> the listed spelling
         seconds = len(audio) / SAMPLE_RATE
 
         prev = self._open.get(channel)
@@ -120,11 +128,15 @@ class Interpreter:
             "parts": number_spans(line.text), "auto": mode == "auto", "revised": joined,
             "confidence": res.confidence, "asr_ms": round(res.ms),
         })
-        out = self.mt.translate(line.text, lang, OTHER[lang], self.glossary)
+        out = self.mt.translate(line.text, lang, OTHER[lang], glossary)
+        shown = out.text
+        if OTHER[lang] == "zh":
+            shown = jp_to_traditional(shown)  # names copied over in Japanese form: 渡辺 -> 渡邊
+        shown = glossary.correct(shown, OTHER[lang])
         total = waited_ms + res.ms + out.ms
         emit({
-            "type": "translation", "id": line.id, "lang": OTHER[lang], "text": out.text,
-            "parts": number_spans(out.text), "revised": joined,
+            "type": "translation", "id": line.id, "lang": OTHER[lang], "text": shown,
+            "parts": number_spans(shown), "revised": joined,
             "mt_ms": round(out.ms), "total_ms": round(total),
         })
         log.info("#%d%s %s %s %.1fs audio | wait %d ms | asr %d ms | mt %d ms | total %d ms",

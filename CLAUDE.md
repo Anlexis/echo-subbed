@@ -30,7 +30,7 @@ with English terms mixed in) and Japanese. Users: me (reads both) and my supervi
 ## Backlog (build one at a time, in this order)
 1. DONE, awaiting my test: pause fix. A line is shown at the pause; if the same
    speaker resumes within 2 s it is joined and re-translated in place. Voice waits.
-2. Terms list the user can edit: product names (e.g. Agentic Star) and people's
+2. DONE (file-based; in-page editor comes with item 3): terms list the user can edit: product names (e.g. Agentic Star) and people's
    names. Japanese names that sound the same can be written with different
    characters (斉藤 / 斎藤), which read differently in Chinese, so each entry needs
    its spelling per language plus "sounds like" variants that get corrected to it.

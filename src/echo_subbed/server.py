@@ -238,7 +238,7 @@ class Engine(threading.Thread):
 
     def _load(self) -> tuple[dict, Interpreter]:
         from .asr import QwenAsr
-        from .glossary import Glossary
+        from .glossary import GlossaryFile
         from .mt import HyMt
         from .segmenter import SileroVad
 
@@ -247,13 +247,15 @@ class Engine(threading.Thread):
         vads = {ch: SileroVad() for ch in self.modes}  # each channel keeps its own VAD state
         asr = QwenAsr(cfg.asr)
         mt = HyMt(cfg.mt)
-        glossary = Glossary.load(cfg.glossary) if cfg.glossary.exists() else Glossary()
+        glossary = GlossaryFile(cfg.glossary)  # re-read whenever the file is saved
         # Warm up so the first real sentence is not slow.
         asr.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32), lang="zh")
         mt.translate("你好", "zh", "ja")
         if cfg.timing_log:
             cfg.timing_log.parent.mkdir(parents=True, exist_ok=True)
-        log.info("models ready (%d glossary terms)", len(glossary.terms))
+        log.info("models ready (%d glossary terms)", len(glossary.current().terms))
+        if glossary.error:
+            log.warning("glossary not loaded: %s", glossary.error)
         return vads, Interpreter(asr, mt, glossary, timing_log=cfg.timing_log, merge_gap_s=cfg.merge_gap_s)
 
     def _sources(self) -> dict[str, Iterator[Block]]:

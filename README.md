@@ -26,6 +26,26 @@ In the page: **0** auto-detect the speaker's language, **1** lock to Chinese
 - Per-sentence timings print in the terminal and append to `logs/timings.jsonl`.
   "total" counts from the moment the sentence closed to the translation.
 
+## Terms and names
+
+`glossary.yaml` lists the product names and people's names the tool must get
+right. Save the file and it applies to the next sentence; no restart.
+
+```yaml
+terms:
+  - term: Agentic Star
+    sounds_like: [エージェンティックスター]
+  - zh: 齊藤            # how this person's name is written in Chinese
+    ja: 斉藤            # ... and in Japanese
+    sounds_like: [斎藤, 齋藤, さいとう]   # what it gets mistaken for
+```
+
+- Recognition is nudged toward the listed spelling, anything on the `sounds_like`
+  list is corrected to it, and translation is told how to render it.
+- Katakana near-misses of a listed reading are corrected too (エージェンティックスパー).
+- Japanese-form characters in Chinese subtitles are converted automatically
+  (渡辺 → 渡邊), so a name only needs an entry when it has look-alikes, like 斉藤 / 斎藤.
+
 ## Phase 3: voice
 
 ```bash
@@ -97,8 +117,3 @@ automatically alongside the public clips.
 - **forced** gives the language up front; **auto** lets the model pick from every
   language; **auto-pair** lets it pick between Chinese and Japanese only;
   **auto-pair 2s** does that on just the first 2 seconds of speech.
-
-### Glossary
-
-`glossary.yaml` feeds ASR hotwords and translation terminology. The starter entries
-are machine-learning terms matching the public clips; replace them with real ones.

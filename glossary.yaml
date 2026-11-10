@@ -1,13 +1,29 @@
-# Terms the tool must get right.
-#   term: canonical form (usually the English term people say in meetings)
-#   zh:   how the Taiwan side says/writes it, if not the English term itself
-#   ja:   how to show it in Japanese; leave out to keep the English term
-#   aliases: other spellings people use
+# Terms and names the tool must get right. Saving this file applies it to the
+# next sentence; no restart needed.
 #
-# The entries below are machine-learning examples that match the public test
-# clips (NTU ML2021 lectures). Replace them with company and product terms.
-# English terms match whole words only, so short aliases like RL are safe.
+#   term:        the name as you'd write it in English (optional for people)
+#   zh:          how it is written in Chinese   (default: same as term)
+#   ja:          how it is written in Japanese  (default: same as term)
+#   sounds_like: what it gets mistaken for, in any language. Whatever the
+#                recogniser writes from this list is corrected to zh / ja.
+#
+# Product names: list the English name, plus how it sounds in Japanese.
+# People: Japanese names that sound the same can use different characters
+# (斉藤 / 斎藤 are both さいとう, but read differently in Chinese: 齊 / 齋), so
+# give the right characters for each language and the look-alikes to correct:
+#
+#   - zh: 齊藤
+#     ja: 斉藤
+#     sounds_like: [斎藤, 齋藤, さいとう]
+#   - zh: 林志明
+#     ja: 林さん
+#     sounds_like: [リンさん]
+#
+# The machine-learning entries below match the public test clips; replace them
+# with your own. English terms match whole words only, so short ones are safe.
 terms:
+  - term: Agentic Star
+    sounds_like: [エージェンティックスター, エージェンティック・スター]
   - term: gradient descent
     ja: 勾配降下法
   - term: learning rate
@@ -18,7 +34,7 @@ terms:
     ja: 過学習
   - term: fine-tune
     ja: ファインチューニング
-    aliases: [fine tune, finetune]
+    sounds_like: [fine tune, finetune]
   - term: Transformer
   - term: self-attention
   - term: batch size
@@ -27,7 +43,7 @@ terms:
   - term: BERT
   - term: reinforcement learning
     ja: 強化学習
-    aliases: [RL]
+    sounds_like: [RL]
   - term: supervised learning
     ja: 教師あり学習
   - term: reward
@@ -44,7 +60,7 @@ terms:
     ja: 関数
   - term: auto-encoder
     ja: オートエンコーダ
-    aliases: [autoencoder, auto encoder]
+    sounds_like: [autoencoder, auto encoder]
   - term: softmax
   - term: sample code
     ja: サンプルコード

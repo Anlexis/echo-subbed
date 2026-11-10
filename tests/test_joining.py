@@ -124,3 +124,17 @@ def test_voice_speaks_at_once_when_a_new_line_starts_or_speech_resumes_late():
     held.update("mic", 3, "三", "zh", end_s=1.0)
     held.flush()
     assert said == ["一", "二", "三"]
+
+
+def test_terms_are_corrected_in_the_source_and_the_translation():
+    from echo_subbed.glossary import Glossary, Term
+
+    class NameMt:
+        def translate(self, text, src, tgt, glossary=None):
+            return MtResult("明天，斎藤先生和渡辺先生會來。", ms=300.0, tokens=5)
+
+    g = Glossary([Term("齊藤", "齊藤", "斉藤", ("斎藤", "齋藤"))])
+    interp = Interpreter(ScriptedAsr(("明日、斎藤さんと渡辺さんが来ます。", "ja")), NameMt(), g)
+    src, dst = run(interp, (0.0, 2.0))
+    assert src["text"] == "明日、斉藤さんと渡辺さんが来ます。"  # the listed Saito; Watanabe untouched in Japanese
+    assert dst["text"] == "明天，齊藤先生和渡邊先生會來。"  # listed spelling; 渡辺 -> 渡邊 automatically
