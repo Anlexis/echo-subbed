@@ -59,6 +59,14 @@
     padding: 3px 6px; margin-right: 8px; border-radius: 4px; color: var(--bg);
   }
   .tag.zh { background: var(--zh); } .tag.ja { background: var(--ja); }
+  .who { font-size: 12px; margin-right: 8px; vertical-align: .3em; letter-spacing: .03em; text-transform: uppercase; }
+  .away { color: var(--muted); text-align: center; margin-top: 18vh; font-size: 18px; }
+  /* Inside the floating window: translations only, tight spacing. */
+  body.floating { --size: 26px; }
+  body.floating main { padding: 6px 14px 12px; }
+  body.floating .row { grid-template-columns: 1fr; gap: 2px; padding: 8px 0; }
+  body.floating .src { font-size: calc(var(--size) * .5); }
+  body.floating .ms, body.floating .empty { display: none; }
   .num { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
   .ms { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); opacity: .7; }
   @media (max-width: 720px) { .row { grid-template-columns: 1fr; gap: 6px; } :root { --size: 24px; } }
@@ -66,7 +74,7 @@
 </head>
 <body>
 <header>
-  <div class="modes" role="group" aria-label="Speaker language">
+  <div class="modes" role="group" aria-label="Microphone speaker language">
     <button data-mode="auto" aria-pressed="true"><kbd>0</kbd>自動 Auto</button>
     <button data-mode="zh"><kbd>1</kbd>中文 → 日本語</button>
     <button data-mode="ja"><kbd>2</kbd>日本語 → 中文</button>
@@ -75,8 +83,10 @@
     <button id="smaller" aria-label="Smaller text"><kbd>-</kbd>A</button>
     <button id="bigger" aria-label="Bigger text"><kbd>+</kbd>A</button>
   </div>
+  <button id="float" hidden><kbd>F</kbd>Float</button>
   <div class="status" aria-live="polite"><span class="dot loading" id="dot"></span><span id="state">Connecting…</span></div>
 </header>
+<p class="away" id="away" hidden>字幕はフローティングウィンドウに表示中です。<br>字幕正顯示在浮動視窗中。</p>
 <main id="list"><p class="empty" id="empty">話すと、ここに字幕が出ます。<br>開始說話後，字幕會顯示在這裡。</p></main>
 
 <script>
@@ -96,19 +106,24 @@ function fill(el, parts) {
   }
 }
 function addSource(e) {
-  document.getElementById("empty")?.remove();
+  list.querySelector("#empty")?.remove();
   const row = document.createElement("div"); row.className = "row"; row.id = "s" + e.id;
   const src = document.createElement("div"); src.className = "src"; src.lang = e.lang;
   const tag = document.createElement("span"); tag.className = "tag " + e.lang; tag.textContent = TAG[e.lang];
   const txt = document.createElement("span"); fill(txt, e.parts);
-  src.append(tag, txt);
+  src.append(tag);
+  const channels = status.channels || {};
+  if (Object.keys(channels).length > 1 && channels[e.channel]) {
+    const who = document.createElement("span"); who.className = "who"; who.textContent = channels[e.channel].label; src.append(who);
+  }
+  src.append(txt);
   const dst = document.createElement("div"); dst.className = "dst pending"; dst.textContent = "…";
   row.append(src, dst); list.append(row);
   while (list.children.length > 200) list.firstElementChild.remove();
   row.scrollIntoView({ block: "end" });
 }
 function addTranslation(e) {
-  const row = document.getElementById("s" + e.id); if (!row) return;
+  const row = list.querySelector("#s" + e.id); if (!row) return;
   const dst = row.querySelector(".dst"); dst.className = "dst"; dst.lang = e.lang; fill(dst, e.parts);
   const ms = document.createElement("span"); ms.className = "ms"; ms.textContent = (e.total_ms / 1000).toFixed(1) + " s";
   row.querySelector(".src").append(ms);
@@ -141,16 +156,39 @@ function resize(step) {
   root.style.setProperty("--size", next + "px");
   try { localStorage.setItem("size", next); } catch {}
 }
+// Floating always-on-top window (Chrome/Edge Document Picture-in-Picture).
+const floatBtn = document.getElementById("float"), away = document.getElementById("away");
+let pip = null;
+if ("documentPictureInPicture" in window) floatBtn.hidden = false;
+async function toggleFloat() {
+  if (pip) { pip.close(); return; }
+  pip = await documentPictureInPicture.requestWindow({ width: 760, height: 240 });
+  for (const style of document.querySelectorAll("style")) pip.document.head.append(style.cloneNode(true));
+  pip.document.body.className = "floating";
+  pip.document.documentElement.style.setProperty("--size", "26px");
+  pip.document.body.append(list);
+  away.hidden = false; floatBtn.setAttribute("aria-pressed", "true");
+  list.lastElementChild?.scrollIntoView({ block: "end" });
+  pip.addEventListener("keydown", onKey);
+  pip.addEventListener("pagehide", () => {
+    document.body.append(list); away.hidden = true; floatBtn.setAttribute("aria-pressed", "false"); pip = null;
+    list.lastElementChild?.scrollIntoView({ block: "end" });
+  });
+}
+floatBtn.onclick = () => toggleFloat().catch(err => console.error(err));
 for (const b of document.querySelectorAll("[data-mode]")) b.onclick = () => setMode(b.dataset.mode);
 document.getElementById("smaller").onclick = () => resize(-3);
 document.getElementById("bigger").onclick = () => resize(3);
-addEventListener("keydown", e => {
+function onKey(e) {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
-  const mode = { "0": "auto", a: "auto", "1": "zh", "2": "ja" }[e.key.toLowerCase()];
+  const key = e.key.toLowerCase();
+  const mode = { "0": "auto", a: "auto", "1": "zh", "2": "ja" }[key];
   if (mode) setMode(mode);
+  else if (key === "f" && !floatBtn.hidden) toggleFloat().catch(err => console.error(err));
   else if (e.key === "+" || e.key === "=") resize(3);
   else if (e.key === "-") resize(-3);
-});
+}
+addEventListener("keydown", onKey);
 try { const saved = localStorage.getItem("size"); if (saved) document.documentElement.style.setProperty("--size", saved + "px"); } catch {}
 connect();
 </script>

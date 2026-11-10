@@ -37,12 +37,15 @@ class Interpreter:
         self.timing_log = timing_log
         self._next_id = 1
 
-    def handle(self, audio: np.ndarray, emit: Callable[[dict], None], waited_ms: float = 0.0) -> None:
+    def handle(self, audio: np.ndarray, emit: Callable[[dict], None], waited_ms: float = 0.0,
+               mode: str | None = None, channel: str = "mic") -> None:
         """Recognise and translate one sentence, emitting 'source' then 'translation'.
 
         waited_ms: how long the sentence sat in the queue after it closed.
+        mode: "auto", "zh" or "ja" for this sentence (defaults to self.mode).
+        channel: which audio channel it came from ("mic" or "app").
         """
-        mode = self.mode  # read once: a key press mid-sentence applies to the next one
+        mode = mode or self.mode  # read once: a key press mid-sentence applies to the next one
         if mode == "auto":
             res = self.asr.transcribe(audio, pair=PAIR, hotwords=self.glossary.hotwords() or None)
         else:
@@ -53,7 +56,7 @@ class Interpreter:
         text = to_traditional(res.text) if lang == "zh" else res.text
         sid, self._next_id = self._next_id, self._next_id + 1
         emit({
-            "type": "source", "id": sid, "lang": lang, "text": text,
+            "type": "source", "id": sid, "lang": lang, "text": text, "channel": channel,
             "parts": number_spans(text), "auto": mode == "auto",
             "confidence": res.confidence, "asr_ms": round(res.ms),
         })
@@ -64,10 +67,10 @@ class Interpreter:
             "parts": number_spans(out.text), "mt_ms": round(out.ms), "total_ms": round(total),
         })
         seconds = len(audio) / SAMPLE_RATE
-        log.info("#%d %s %.1fs audio | wait %d ms | asr %d ms | mt %d ms | total %d ms",
-                 sid, lang, seconds, waited_ms, res.ms, out.ms, total)
+        log.info("#%d %s %s %.1fs audio | wait %d ms | asr %d ms | mt %d ms | total %d ms",
+                 sid, channel, lang, seconds, waited_ms, res.ms, out.ms, total)
         if self.timing_log:
-            row = {"t": round(time.time(), 2), "id": sid, "lang": lang, "mode": mode,
+            row = {"t": round(time.time(), 2), "id": sid, "channel": channel, "lang": lang, "mode": mode,
                    "audio_s": round(seconds, 2), "wait_ms": round(waited_ms),
                    "asr_ms": round(res.ms), "mt_ms": round(out.ms), "total_ms": round(total)}
             with self.timing_log.open("a", encoding="utf-8") as f:

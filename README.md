@@ -23,6 +23,27 @@ In the page: **0** auto-detect the speaker's language, **1** lock to Chinese
 - Per-sentence timings print in the terminal and append to `logs/timings.jsonl`.
   "total" counts from the moment the sentence closed to the translation.
 
+## Phase 2: Zoom / Teams meetings
+
+```bash
+uv run echo-subbed --list-apps          # names of running apps
+uv run echo-subbed --app zoom           # mic + Zoom's audio as two channels
+uv run echo-subbed --app teams --app-lang zh --mic-lang auto
+```
+
+- **One-time permission:** app-audio capture needs System Settings → Privacy &
+  Security → Screen & System Audio Recording for the app you launch from
+  (Terminal or Visual Studio Code). Quit and reopen that app afterwards.
+- **The channel decides the language:** the meeting app's audio is treated as
+  Chinese (`--app-lang`), the mic is auto-detected (`--mic-lang`); keys 0/1/2
+  still switch the mic.
+- **Floating window:** press **F** (or the Float button) in Chrome or Edge for a
+  small always-on-top subtitle window to place over the meeting.
+- **Echo:** without headphones the mic also hears the meeting. Mic sentences that
+  overlap app audio are dropped; with headphones, add `--no-echo-gate` so talking
+  over each other is kept.
+- Start the meeting app before echo-subbed, and use the name shown by `--list-apps`.
+
 ## Phase 0: bake-off
 
 ```bash

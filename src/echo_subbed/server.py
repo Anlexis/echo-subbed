@@ -1,7 +1,9 @@
-"""Phase 1: microphone -> VAD -> ASR -> translation -> browser subtitles.
+"""Microphone (and optionally a meeting app) -> VAD -> ASR -> translation -> subtitles.
 
-Run:  uv run echo-subbed          then open http://127.0.0.1:8765
-Keys in the page: 0 = auto-detect, 1 = Chinese speaker, 2 = Japanese speaker.
+In person:  uv run echo-subbed                 then open http://127.0.0.1:8765
+Meetings:   uv run echo-subbed --app zoom      (mic + the app's audio, as two channels)
+Keys in the page: 0 = auto-detect, 1 = Chinese speaker, 2 = Japanese speaker (mic),
+F = floating always-on-top window.
 """
 
 from __future__ import annotations
@@ -22,12 +24,18 @@ import numpy as np
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 
+from .channels import Router
 from .pipeline import MODES, Interpreter
-from .segmenter import FRAME, SAMPLE_RATE, Segmenter
+from .segmenter import FRAME, SAMPLE_RATE
 
 log = logging.getLogger("echo_subbed")
 STATIC = Path(__file__).parent / "static"
 Block = tuple[np.ndarray, float]  # audio, time.monotonic() when its last sample was captured
+PERMISSION_HELP = (
+    "macOS blocked app-audio capture. Open System Settings → Privacy & Security → "
+    "Screen & System Audio Recording, allow the app you started this from "
+    "(Terminal or Visual Studio Code), then quit and reopen that app."
+)
 
 
 class Hub:
@@ -36,7 +44,7 @@ class Hub:
     def __init__(self, history: int = 200):
         self.clients: set[WebSocket] = set()
         self.sentences: deque[dict] = deque(maxlen=history)
-        self.status = {"type": "status", "state": "loading", "mode": "auto", "detail": ""}
+        self.status = {"type": "status", "state": "loading", "mode": "auto", "detail": "", "channels": {}}
         self.loop: asyncio.AbstractEventLoop | None = None
 
     def emit(self, event: dict) -> None:
@@ -64,6 +72,8 @@ class Hub:
                 self.clients.discard(ws)
 
 
+# ---- audio sources -------------------------------------------------------------
+
 def mic_blocks(device: int | str | None, stop: threading.Event) -> Iterator[Block]:
     import sounddevice as sd
 
@@ -84,7 +94,7 @@ def mic_blocks(device: int | str | None, stop: threading.Event) -> Iterator[Bloc
 
 
 def file_blocks(path: str, stop: threading.Event, realtime: bool = True) -> Iterator[Block]:
-    """Play an audio file as if it were the microphone (for testing without one)."""
+    """Play an audio file as if it were a live channel (for testing)."""
     from .asr import load_audio
 
     wav = np.concatenate([load_audio(path), np.zeros(SAMPLE_RATE, dtype=np.float32)])
@@ -98,14 +108,80 @@ def file_blocks(path: str, stop: threading.Event, realtime: bool = True) -> Iter
         yield wav[i : i + FRAME], due if realtime else time.monotonic()
 
 
+def list_apps() -> list[dict]:
+    """Running apps whose audio can be captured: [{'name', 'pid', ...}]."""
+    import macloop
+
+    return list(macloop.AppAudioSource.list_applications())
+
+
+def find_app_pids(name: str) -> list[int]:
+    """Every running app whose name contains `name` (Zoom and Teams use helpers)."""
+    return [int(a["pid"]) for a in list_apps() if name.lower() in str(a["name"]).lower()]
+
+
+def app_blocks(pids: list[int], stop: threading.Event) -> Iterator[Block]:
+    """Audio played by the given apps only, mono 16 kHz."""
+    import macloop
+
+    with macloop.AudioEngine() as engine:
+        stream = engine.create_stream(macloop.AppAudioSource, pids=pids)
+        sink = macloop.AsrSink(routes=[engine.route("app", stream=stream)], chunk_frames=FRAME,
+                               sample_rate=SAMPLE_RATE, channels=1, sample_format="f32")
+        try:
+            for chunk in sink.chunks():
+                if stop.is_set():
+                    break
+                yield np.asarray(chunk.samples, dtype=np.float32).reshape(-1), time.monotonic()
+        finally:
+            sink.close()
+
+
+def merged(sources: dict[str, Iterator[Block]]) -> Iterator[tuple[str, np.ndarray, float]]:
+    """Interleave several channels in arrival order; ends when all of them end."""
+    q: queue.Queue = queue.Queue()
+
+    def pump(name: str, blocks: Iterator[Block]) -> None:
+        try:
+            for audio, captured in blocks:
+                q.put((name, audio, captured))
+        except Exception as exc:
+            q.put((name, exc, 0.0))
+        finally:
+            q.put((name, None, 0.0))
+
+    for name, blocks in sources.items():
+        threading.Thread(target=pump, args=(name, blocks), daemon=True, name=f"audio-{name}").start()
+    alive = len(sources)
+    while alive:
+        name, audio, captured = q.get()
+        if audio is None:
+            alive -= 1
+        elif isinstance(audio, Exception):
+            raise audio
+        else:
+            yield name, audio, captured
+
+
+# ---- engine --------------------------------------------------------------------
+
 @dataclass
 class Config:
     asr: str = "mlx-community/Qwen3-ASR-1.7B-8bit"
     mt: str = "aidsoid/Hy-MT2-1.8B-MLX-4bit"
     glossary: Path = Path("glossary.yaml")
     device: int | str | None = None
-    file: str | None = None
+    file: str | None = None  # play a file as the mic channel
+    app: str | None = None  # capture this app's audio as a second channel
+    app_file: str | None = None  # play a file as the app channel (testing)
+    mic_lang: str = "auto"
+    app_lang: str = "zh"  # the channel decides the language: the far side speaks this
+    echo_gate: bool = True
     timing_log: Path | None = Path("logs/timings.jsonl")
+
+    @property
+    def has_app(self) -> bool:
+        return bool(self.app or self.app_file)
 
 
 class Engine(threading.Thread):
@@ -114,17 +190,21 @@ class Engine(threading.Thread):
     def __init__(self, hub: Hub, cfg: Config):
         super().__init__(daemon=True, name="engine")
         self.hub, self.cfg = hub, cfg
-        self.mode = "auto"
+        self.modes = {"mic": cfg.mic_lang}
+        self.labels = {"mic": "Mic"}
+        if cfg.has_app:
+            self.modes["app"] = cfg.app_lang
+            self.labels["app"] = cfg.app or "App"
         self.stop_event = threading.Event()
-        self.interpreter: Interpreter | None = None
 
-    def set_mode(self, mode: str) -> None:
-        if mode not in MODES:
-            return
-        self.mode = mode
-        if self.interpreter:
-            self.interpreter.mode = mode
-        self.hub.emit({"type": "status", "mode": mode})
+    def _status(self, **extra) -> dict:
+        channels = {ch: {"label": self.labels[ch], "mode": m} for ch, m in self.modes.items()}
+        return {"type": "status", "mode": self.modes["mic"], "channels": channels, **extra}
+
+    def set_mode(self, mode: str, channel: str = "mic") -> None:
+        if mode in MODES and channel in self.modes:
+            self.modes[channel] = mode
+            self.hub.emit(self._status())
 
     def run(self) -> None:
         try:
@@ -132,19 +212,21 @@ class Engine(threading.Thread):
         except Exception as exc:  # show the failure in the page instead of dying silently
             log.exception("engine stopped")
             detail = f"{type(exc).__name__}: {exc}"
-            if os.environ.get("HF_HUB_OFFLINE") == "1" and "offline" in detail.lower():
+            if "TCC" in detail:
+                detail = PERMISSION_HELP
+            elif os.environ.get("HF_HUB_OFFLINE") == "1" and "offline" in detail.lower():
                 detail = "A model is not on this Mac yet. Run once with --download while online."
-            self.hub.emit({"type": "status", "state": "error", "detail": detail})
+            self.hub.emit(self._status(state="error", detail=detail))
 
-    def _load(self) -> tuple:
+    def _load(self) -> tuple[dict, Interpreter]:
         from .asr import QwenAsr
         from .glossary import Glossary
         from .mt import HyMt
         from .segmenter import SileroVad
 
         cfg = self.cfg
-        self.hub.emit({"type": "status", "state": "loading", "detail": "Loading models…"})
-        vad = SileroVad()
+        self.hub.emit(self._status(state="loading", detail="Loading models…"))
+        vads = {ch: SileroVad() for ch in self.modes}  # each channel keeps its own VAD state
         asr = QwenAsr(cfg.asr)
         mt = HyMt(cfg.mt)
         glossary = Glossary.load(cfg.glossary) if cfg.glossary.exists() else Glossary()
@@ -153,32 +235,52 @@ class Engine(threading.Thread):
         mt.translate("你好", "zh", "ja")
         if cfg.timing_log:
             cfg.timing_log.parent.mkdir(parents=True, exist_ok=True)
-        self.interpreter = Interpreter(asr, mt, glossary, self.mode, cfg.timing_log)
         log.info("models ready (%d glossary terms)", len(glossary.terms))
-        return vad, self.interpreter
+        return vads, Interpreter(asr, mt, glossary, timing_log=cfg.timing_log)
+
+    def _sources(self) -> dict[str, Iterator[Block]]:
+        cfg, stop = self.cfg, self.stop_event
+        sources = {"mic": file_blocks(cfg.file, stop) if cfg.file else mic_blocks(cfg.device, stop)}
+        if cfg.app_file:
+            sources["app"] = file_blocks(cfg.app_file, stop)
+        elif cfg.app:
+            pids = find_app_pids(cfg.app)
+            if not pids:
+                raise RuntimeError(f'No running app matches "{cfg.app}". Start it first; see --list-apps.')
+            log.info('capturing audio from "%s" (%d process%s)', cfg.app, len(pids), "" if len(pids) == 1 else "es")
+            sources["app"] = app_blocks(pids, stop)
+        return sources
 
     def _run(self) -> None:
-        vad, interpreter = self._load()
-        cfg, hub = self.cfg, self.hub
-        blocks = file_blocks(cfg.file, self.stop_event) if cfg.file else mic_blocks(cfg.device, self.stop_event)
-        seg = Segmenter()
-        buf = np.zeros(0, dtype=np.float32)
-        hub.emit({"type": "status", "state": "listening", "detail": ""})
-        for audio, captured in blocks:
-            buf = np.concatenate([buf, audio]) if buf.size else audio
+        vads, interpreter = self._load()
+        hub = self.hub
+        sources = self._sources()
+        gate = ("mic", "app") if self.cfg.echo_gate and "app" in sources else None
+        router = Router(list(sources), echo_gate=gate)
+        buffers = {ch: np.zeros(0, dtype=np.float32) for ch in sources}
+
+        def handle(channel: str, sentence: np.ndarray, waited_ms: float = 0.0) -> None:
+            hub.emit({"type": "status", "state": "translating"})
+            interpreter.handle(sentence, hub.emit, waited_ms, mode=self.modes[channel], channel=channel)
+
+        hub.emit(self._status(state="listening", detail=""))
+        for channel, audio, captured in merged(sources):
+            buf = np.concatenate([buffers[channel], audio])
             while len(buf) >= FRAME:
                 frame, buf = buf[:FRAME], buf[FRAME:]
-                was_speaking = seg.in_speech
-                sentences = seg.push(frame, vad.prob(frame))
+                was_speaking = router.speaking
+                sentences = router.push(channel, frame, vads[channel].prob(frame))
                 for sentence in sentences:
-                    hub.emit({"type": "status", "state": "translating"})
-                    interpreter.handle(sentence, hub.emit, (time.monotonic() - captured) * 1000)
-                if sentences or seg.in_speech != was_speaking:
-                    hub.emit({"type": "status", "state": "hearing" if seg.in_speech else "listening"})
-        for sentence in seg.flush():
-            interpreter.handle(sentence, hub.emit)
-        hub.emit({"type": "status", "state": "stopped", "detail": "Audio file finished" if cfg.file else ""})
+                    handle(channel, sentence, (time.monotonic() - captured) * 1000)
+                if sentences or router.speaking != was_speaking:
+                    hub.emit({"type": "status", "state": "hearing" if router.speaking else "listening"})
+            buffers[channel] = buf
+        for channel, sentence in router.flush():
+            handle(channel, sentence)
+        hub.emit(self._status(state="stopped", detail="Audio file finished"))
 
+
+# ---- web -----------------------------------------------------------------------
 
 def create_app(hub: Hub, engine=None) -> FastAPI:
     """engine: anything with start() and set_mode(); None serves the page only (tests)."""
@@ -210,7 +312,7 @@ def create_app(hub: Hub, engine=None) -> FastAPI:
                 msg = await ws.receive_json()
                 if msg.get("type") == "mode" and msg.get("mode") in MODES:
                     if engine:
-                        engine.set_mode(msg["mode"])
+                        engine.set_mode(msg["mode"], msg.get("channel", "mic"))
                     else:
                         await hub.broadcast({"type": "status", "mode": msg["mode"]})
         except WebSocketDisconnect:
@@ -228,7 +330,16 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--device", help="microphone name or number (see --list-devices)")
     ap.add_argument("--list-devices", action="store_true")
+    ap.add_argument("--app", help='also capture this app\'s audio, e.g. "zoom" or "teams" (see --list-apps)')
+    ap.add_argument("--list-apps", action="store_true")
+    ap.add_argument("--app-lang", choices=MODES, default=Config.app_lang,
+                    help="language spoken on the app channel (default: zh)")
+    ap.add_argument("--mic-lang", choices=MODES, default=Config.mic_lang,
+                    help="language spoken into the mic (default: auto)")
+    ap.add_argument("--no-echo-gate", action="store_true",
+                    help="keep mic sentences that overlap app audio (use with headphones)")
     ap.add_argument("--file", help="play this audio file instead of the microphone")
+    ap.add_argument("--app-file", help="play this audio file as the app channel (testing)")
     ap.add_argument("--asr", default=Config.asr)
     ap.add_argument("--mt", default=Config.mt)
     ap.add_argument("--glossary", type=Path, default=Config.glossary)
@@ -244,10 +355,20 @@ def main() -> None:
 
         print(sd.query_devices())
         return
+    if args.list_apps:
+        try:
+            for a in sorted(list_apps(), key=lambda a: str(a["name"]).lower()):
+                print(f'{a["pid"]:>7}  {a["name"]}')
+        except RuntimeError as exc:
+            raise SystemExit(PERMISSION_HELP if "TCC" in str(exc) else str(exc))
+        return
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     device = int(args.device) if args.device and args.device.isdigit() else args.device
     hub = Hub()
-    engine = Engine(hub, Config(asr=args.asr, mt=args.mt, glossary=args.glossary, device=device, file=args.file))
+    engine = Engine(hub, Config(
+        asr=args.asr, mt=args.mt, glossary=args.glossary, device=device, file=args.file,
+        app=args.app, app_file=args.app_file, mic_lang=args.mic_lang, app_lang=args.app_lang,
+        echo_gate=not args.no_echo_gate))
     print(f"\n  Subtitles: http://127.0.0.1:{args.port}\n")
     uvicorn.run(create_app(hub, engine), host="127.0.0.1", port=args.port, log_level="warning")
 

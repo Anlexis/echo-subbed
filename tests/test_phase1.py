@@ -88,7 +88,7 @@ class FakeEngine:
     def start(self):
         pass
 
-    def set_mode(self, mode):
+    def set_mode(self, mode, channel="mic"):
         self.modes.append(mode)
         self.hub.emit({"type": "status", "mode": mode})
 
