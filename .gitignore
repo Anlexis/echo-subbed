@@ -1,0 +1,18 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Project data
+samples/public/
+samples/own/**/*.wav
+samples/own/**/*.m4a
+samples/own/**/*.mp3
+results/
+logs/

@@ -1,0 +1,50 @@
+# Terms the tool must get right.
+#   term: canonical form (usually the English term people say in meetings)
+#   zh:   how the Taiwan side says/writes it, if not the English term itself
+#   ja:   how to show it in Japanese; leave out to keep the English term
+#   aliases: other spellings people use
+#
+# The entries below are machine-learning examples that match the public test
+# clips (NTU ML2021 lectures). Replace them with company and product terms.
+# English terms match whole words only, so short aliases like RL are safe.
+terms:
+  - term: gradient descent
+    ja: 勾配降下法
+  - term: learning rate
+    ja: 学習率
+  - term: loss function
+    ja: 損失関数
+  - term: overfitting
+    ja: 過学習
+  - term: fine-tune
+    ja: ファインチューニング
+    aliases: [fine tune, finetune]
+  - term: Transformer
+  - term: self-attention
+  - term: batch size
+    ja: バッチサイズ
+  - term: GPU
+  - term: BERT
+  - term: reinforcement learning
+    ja: 強化学習
+    aliases: [RL]
+  - term: supervised learning
+    ja: 教師あり学習
+  - term: reward
+    ja: 報酬
+  - term: observation
+    ja: 観測
+  - term: actor
+    ja: アクター
+  - term: environment
+    ja: 環境
+  - term: network
+    ja: ネットワーク
+  - term: function
+    ja: 関数
+  - term: auto-encoder
+    ja: オートエンコーダ
+    aliases: [autoencoder, auto encoder]
+  - term: softmax
+  - term: sample code
+    ja: サンプルコード

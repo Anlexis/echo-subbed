@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Echo-subbed</title>
+<style>
+  :root {
+    --bg: #0e1116; --panel: #161b22; --line: #262d38;
+    --text: #f2f4f7; --muted: #8b95a5; --accent: #ffd166;
+    --zh: #6cb6ff; --ja: #f78fb3; --ok: #3fb950; --warn: #d29922; --err: #f85149;
+    --size: 30px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: "Hiragino Sans", "PingFang TC", "Noto Sans CJK JP", system-ui, sans-serif;
+    display: flex; flex-direction: column;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  .modes { display: flex; gap: 6px; flex-wrap: wrap; }
+  button {
+    font: inherit; font-size: 15px; color: var(--muted); background: transparent;
+    border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer;
+  }
+  button:hover { color: var(--text); border-color: var(--muted); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button[aria-pressed="true"] { color: var(--bg); background: var(--accent); border-color: var(--accent); font-weight: 600; }
+  kbd {
+    font: 600 12px ui-monospace, monospace; padding: 1px 6px; margin-right: 6px;
+    border: 1px solid currentColor; border-radius: 4px; opacity: .8;
+  }
+  .status { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.listening { background: var(--ok); }
+  .dot.hearing { background: var(--ok); animation: pulse .8s infinite; }
+  .dot.translating { background: var(--accent); animation: pulse .5s infinite; }
+  .dot.loading { background: var(--warn); animation: pulse 1.2s infinite; }
+  .dot.error, .dot.offline { background: var(--err); }
+  @keyframes pulse { 50% { opacity: .35; transform: scale(1.5); } }
+  @media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } }
+
+  main { flex: 1; overflow-y: auto; padding: 12px 16px 40vh; scroll-behavior: smooth; }
+  .empty { color: var(--muted); text-align: center; margin-top: 18vh; font-size: 18px; line-height: 1.9; }
+  .row {
+    display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 20px;
+    padding: 14px 0; border-bottom: 1px solid var(--line); opacity: .75; transition: opacity .3s;
+  }
+  .row:last-child { opacity: 1; border-bottom: 0; }
+  .src { color: var(--muted); font-size: calc(var(--size) * .68); line-height: 1.5; overflow-wrap: anywhere; }
+  .dst { font-size: var(--size); line-height: 1.45; font-weight: 500; overflow-wrap: anywhere; }
+  .dst.pending { color: var(--muted); }
+  .tag {
+    display: inline-block; font-size: 12px; font-weight: 700; line-height: 1; vertical-align: .3em;
+    padding: 3px 6px; margin-right: 8px; border-radius: 4px; color: var(--bg);
+  }
+  .tag.zh { background: var(--zh); } .tag.ja { background: var(--ja); }
+  .num { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .ms { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); opacity: .7; }
+  @media (max-width: 720px) { .row { grid-template-columns: 1fr; gap: 6px; } :root { --size: 24px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="modes" role="group" aria-label="Speaker language">
+    <button data-mode="auto" aria-pressed="true"><kbd>0</kbd>自動 Auto</button>
+    <button data-mode="zh"><kbd>1</kbd>中文 → 日本語</button>
+    <button data-mode="ja"><kbd>2</kbd>日本語 → 中文</button>
+  </div>
+  <div class="modes" role="group" aria-label="Text size">
+    <button id="smaller" aria-label="Smaller text"><kbd>-</kbd>A</button>
+    <button id="bigger" aria-label="Bigger text"><kbd>+</kbd>A</button>
+  </div>
+  <div class="status" aria-live="polite"><span class="dot loading" id="dot"></span><span id="state">Connecting…</span></div>
+</header>
+<main id="list"><p class="empty" id="empty">話すと、ここに字幕が出ます。<br>開始說話後，字幕會顯示在這裡。</p></main>
+
+<script>
+const list = document.getElementById("list"), dot = document.getElementById("dot"), stateEl = document.getElementById("state");
+const LABEL = {
+  loading: "Loading models…", listening: "Listening", hearing: "Hearing speech",
+  translating: "Translating", stopped: "Stopped", error: "Error", offline: "Disconnected, retrying…",
+};
+const TAG = { zh: "中", ja: "日" };
+let ws, status = {};
+
+function fill(el, parts) {
+  el.textContent = "";
+  for (const [text, isNumber] of parts) {
+    if (isNumber) { const s = document.createElement("span"); s.className = "num"; s.textContent = text; el.append(s); }
+    else el.append(text);
+  }
+}
+function addSource(e) {
+  document.getElementById("empty")?.remove();
+  const row = document.createElement("div"); row.className = "row"; row.id = "s" + e.id;
+  const src = document.createElement("div"); src.className = "src"; src.lang = e.lang;
+  const tag = document.createElement("span"); tag.className = "tag " + e.lang; tag.textContent = TAG[e.lang];
+  const txt = document.createElement("span"); fill(txt, e.parts);
+  src.append(tag, txt);
+  const dst = document.createElement("div"); dst.className = "dst pending"; dst.textContent = "…";
+  row.append(src, dst); list.append(row);
+  while (list.children.length > 200) list.firstElementChild.remove();
+  row.scrollIntoView({ block: "end" });
+}
+function addTranslation(e) {
+  const row = document.getElementById("s" + e.id); if (!row) return;
+  const dst = row.querySelector(".dst"); dst.className = "dst"; dst.lang = e.lang; fill(dst, e.parts);
+  const ms = document.createElement("span"); ms.className = "ms"; ms.textContent = (e.total_ms / 1000).toFixed(1) + " s";
+  row.querySelector(".src").append(ms);
+  row.scrollIntoView({ block: "end" });
+}
+function showStatus() {
+  const s = status.state || "loading";
+  dot.className = "dot " + s;
+  stateEl.textContent = (LABEL[s] || s) + (s === "error" && status.detail ? ": " + status.detail : "");
+  for (const b of document.querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", String(b.dataset.mode === status.mode));
+}
+function onEvent(e) {
+  if (e.type === "status") { Object.assign(status, e); showStatus(); }
+  else if (e.type === "source") addSource(e);
+  else if (e.type === "translation") addTranslation(e);
+  else if (e.type === "history") {
+    list.querySelectorAll(".row").forEach(r => r.remove());
+    for (const s of e.sentences) { addSource(s.source); if (s.translation) addTranslation(s.translation); }
+  }
+}
+function connect() {
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onmessage = m => onEvent(JSON.parse(m.data));
+  ws.onclose = () => { status.state = "offline"; showStatus(); setTimeout(connect, 1000); };
+}
+function setMode(mode) { if (ws?.readyState === 1) ws.send(JSON.stringify({ type: "mode", mode })); }
+function resize(step) {
+  const root = document.documentElement, now = parseFloat(getComputedStyle(root).getPropertyValue("--size"));
+  const next = Math.min(72, Math.max(18, now + step));
+  root.style.setProperty("--size", next + "px");
+  try { localStorage.setItem("size", next); } catch {}
+}
+for (const b of document.querySelectorAll("[data-mode]")) b.onclick = () => setMode(b.dataset.mode);
+document.getElementById("smaller").onclick = () => resize(-3);
+document.getElementById("bigger").onclick = () => resize(3);
+addEventListener("keydown", e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const mode = { "0": "auto", a: "auto", "1": "zh", "2": "ja" }[e.key.toLowerCase()];
+  if (mode) setMode(mode);
+  else if (e.key === "+" || e.key === "=") resize(3);
+  else if (e.key === "-") resize(-3);
+});
+try { const saved = localStorage.getItem("size"); if (saved) document.documentElement.style.setProperty("--size", saved + "px"); } catch {}
+connect();
+</script>
+</body>
+</html>
