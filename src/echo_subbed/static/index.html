@@ -54,6 +54,7 @@
   .src { color: var(--muted); font-size: calc(var(--size) * .68); line-height: 1.5; overflow-wrap: anywhere; }
   .dst { font-size: var(--size); line-height: 1.45; font-weight: 500; overflow-wrap: anywhere; }
   .dst.pending { color: var(--muted); }
+  .dst.stale { opacity: .6; }
   .tag {
     display: inline-block; font-size: 12px; font-weight: 700; line-height: 1; vertical-align: .3em;
     padding: 3px 6px; margin-right: 8px; border-radius: 4px; color: var(--bg);
@@ -84,6 +85,7 @@
     <button id="bigger" aria-label="Bigger text"><kbd>+</kbd>A</button>
   </div>
   <button id="float" hidden><kbd>F</kbd>Float</button>
+  <button id="voice" hidden aria-pressed="false"><kbd>V</kbd>音声 Voice</button>
   <div class="status" aria-live="polite"><span class="dot loading" id="dot"></span><span id="state">Connecting…</span></div>
 </header>
 <p class="away" id="away" hidden>字幕はフローティングウィンドウに表示中です。<br>字幕正顯示在浮動視窗中。</p>
@@ -96,6 +98,7 @@ const LABEL = {
   translating: "Translating", stopped: "Stopped", error: "Error", offline: "Disconnected, retrying…",
 };
 const TAG = { zh: "中", ja: "日" };
+const voiceBtn = document.getElementById("voice");
 let ws, status = {};
 
 function fill(el, parts) {
@@ -105,26 +108,35 @@ function fill(el, parts) {
     else el.append(text);
   }
 }
-function addSource(e) {
-  list.querySelector("#empty")?.remove();
-  const row = document.createElement("div"); row.className = "row"; row.id = "s" + e.id;
-  const src = document.createElement("div"); src.className = "src"; src.lang = e.lang;
+function sourceContent(src, e) {
+  src.textContent = ""; src.lang = e.lang;
   const tag = document.createElement("span"); tag.className = "tag " + e.lang; tag.textContent = TAG[e.lang];
-  const txt = document.createElement("span"); fill(txt, e.parts);
   src.append(tag);
   const channels = status.channels || {};
   if (Object.keys(channels).length > 1 && channels[e.channel]) {
     const who = document.createElement("span"); who.className = "who"; who.textContent = channels[e.channel].label; src.append(who);
   }
-  src.append(txt);
-  const dst = document.createElement("div"); dst.className = "dst pending"; dst.textContent = "…";
-  row.append(src, dst); list.append(row);
-  while (list.children.length > 200) list.firstElementChild.remove();
+  const txt = document.createElement("span"); fill(txt, e.parts); src.append(txt);
+}
+function addSource(e) {
+  list.querySelector("#empty")?.remove();
+  let row = list.querySelector("#s" + e.id);
+  if (row) {  // the speaker carried on: same line, longer text; keep the old translation until the new one lands
+    sourceContent(row.querySelector(".src"), e);
+    row.querySelector(".dst").classList.add("stale");
+  } else {
+    row = document.createElement("div"); row.className = "row"; row.id = "s" + e.id;
+    const src = document.createElement("div"); src.className = "src"; sourceContent(src, e);
+    const dst = document.createElement("div"); dst.className = "dst pending"; dst.textContent = "…";
+    row.append(src, dst); list.append(row);
+    while (list.children.length > 200) list.firstElementChild.remove();
+  }
   row.scrollIntoView({ block: "end" });
 }
 function addTranslation(e) {
   const row = list.querySelector("#s" + e.id); if (!row) return;
   const dst = row.querySelector(".dst"); dst.className = "dst"; dst.lang = e.lang; fill(dst, e.parts);
+  row.querySelector(".ms")?.remove();
   const ms = document.createElement("span"); ms.className = "ms"; ms.textContent = (e.total_ms / 1000).toFixed(1) + " s";
   row.querySelector(".src").append(ms);
   row.scrollIntoView({ block: "end" });
@@ -134,6 +146,10 @@ function showStatus() {
   dot.className = "dot " + s;
   stateEl.textContent = (LABEL[s] || s) + (s === "error" && status.detail ? ": " + status.detail : "");
   for (const b of document.querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", String(b.dataset.mode === status.mode));
+  const voice = status.voice || {};
+  voiceBtn.hidden = !voice.available;
+  voiceBtn.setAttribute("aria-pressed", String(!!voice.on));
+  voiceBtn.title = Object.entries(voice.devices || {}).map(([lang, dev]) => `${TAG[lang]} → ${dev}`).join("\n");
 }
 function onEvent(e) {
   if (e.type === "status") { Object.assign(status, e); showStatus(); }
@@ -149,6 +165,10 @@ function connect() {
   ws.onmessage = m => onEvent(JSON.parse(m.data));
   ws.onclose = () => { status.state = "offline"; showStatus(); setTimeout(connect, 1000); };
 }
+function toggleVoice() {
+  if (!voiceBtn.hidden && ws?.readyState === 1) ws.send(JSON.stringify({ type: "voice", on: !(status.voice && status.voice.on) }));
+}
+voiceBtn.onclick = toggleVoice;
 function setMode(mode) { if (ws?.readyState === 1) ws.send(JSON.stringify({ type: "mode", mode })); }
 function resize(step) {
   const root = document.documentElement, now = parseFloat(getComputedStyle(root).getPropertyValue("--size"));
@@ -184,6 +204,7 @@ function onKey(e) {
   const key = e.key.toLowerCase();
   const mode = { "0": "auto", a: "auto", "1": "zh", "2": "ja" }[key];
   if (mode) setMode(mode);
+  else if (key === "v") toggleVoice();
   else if (key === "f" && !floatBtn.hidden) toggleFloat().catch(err => console.error(err));
   else if (e.key === "+" || e.key === "=") resize(3);
   else if (e.key === "-") resize(-3);

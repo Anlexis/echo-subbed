@@ -19,9 +19,35 @@ In the page: **0** auto-detect the speaker's language, **1** lock to Chinese
   once with `--download` while online.
 - The first run asks for microphone permission for the app you launch it from
   (Terminal or VS Code). Without it macOS delivers silence and nothing appears.
-- A sentence closes after a 0.5 s pause, or is cut at 8 s.
+- A sentence closes after a 0.5 s pause, or is cut at 8 s. If the same speaker
+  carries on within 2 s, the new piece joins that line and the line is
+  re-translated in place (`--merge-gap SECONDS`, 0 = off). Voice waits until the
+  line can no longer change, so it starts up to 2 s after the speaker stops.
 - Per-sentence timings print in the terminal and append to `logs/timings.jsonl`.
   "total" counts from the moment the sentence closed to the translation.
+
+## Phase 3: voice
+
+```bash
+uv run echo-subbed --list-devices                        # mics, then speech outputs
+uv run echo-subbed --speak "MacBook Air Speakers"        # speak every translation there
+uv run echo-subbed --speak ja="AirPods"                  # only Japanese, in the earphones
+uv run echo-subbed --app zoom --speak ja="AirPods" --speak zh="BlackHole 2ch"
+```
+
+- `--speak DEVICE` speaks all translations on that output (`default` = system
+  output). `--speak LANG=DEVICE` sends the translation **into** that language to
+  its own output: `ja=` is the Japanese voice (heard when someone speaks Chinese),
+  `zh=` the Chinese voice. **V** in the page turns voice on and off.
+- **Into a meeting:** install BlackHole (`brew install blackhole-2ch`, then restart),
+  pass `--speak zh="BlackHole 2ch"`, and choose BlackHole 2ch as the microphone in
+  Zoom/Teams. The far side then hears the Chinese voice, not the original speaker.
+- **Half-duplex:** the mic is ignored while the tool is speaking, so it never
+  translates its own voice. If every output is earphones or BlackHole, add
+  `--full-duplex` to keep listening.
+- Voices are macOS's built-in Kyoko (ja) and Meijia (zh-TW); change with
+  `--voice ja=NAME`, speed with `--voice-rate`.
+- When speech falls behind, the oldest waiting sentence is skipped (it stays on screen).
 
 ## Phase 2: Zoom / Teams meetings
 

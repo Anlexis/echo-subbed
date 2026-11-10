@@ -51,4 +51,4 @@ def test_gate_is_ignored_when_a_channel_is_missing_and_flush_reports_channels():
     r = Router(["mic"], echo_gate=("mic", "app"))
     assert r.echo_gate is None
     feed(r, [{"mic": 0.9}] * 20)
-    assert [ch for ch, _ in r.flush()] == ["mic"]
+    assert [ch for ch, _, _ in r.flush()] == ["mic"]

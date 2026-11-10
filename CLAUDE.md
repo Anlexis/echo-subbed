@@ -27,6 +27,24 @@ with English terms mixed in) and Japanese. Users: me (reads both) and my supervi
    to avoid echo
 4. Polish: glossary UI, transcripts, minutes, packaging
 
+## Backlog (build one at a time, in this order)
+1. DONE, awaiting my test: pause fix. A line is shown at the pause; if the same
+   speaker resumes within 2 s it is joined and re-translated in place. Voice waits.
+2. Terms list the user can edit: product names (e.g. Agentic Star) and people's
+   names. Japanese names that sound the same can be written with different
+   characters (斉藤 / 斎藤), which read differently in Chinese, so each entry needs
+   its spelling per language plus "sounds like" variants that get corrected to it.
+3. Settings UI, with a proper design pass: model picker (larger ASR/MT models when
+   disk and memory allow, with size/speed/accuracy shown), voice picker (several
+   voices per language), and the terms editor. The main reading surface is the
+   floating window on a shared screen; keep it minimal and readable from a distance.
+4. Sharing: one-command install + launcher for Mac colleagues; subtitle page
+   viewable by others on the office network; signed .app later. No Windows port.
+5. Any language pair, not only zh/ja (`--langs`).
+6. Last: pause-listening button; saved transcript (Zoom/Teams already have one).
+- Dropped for now: click-a-word-to-fix in the live page. Fixing needs someone who
+  reads the source language; the terms list covers the need.
+
 ## Conventions
 - Show source text next to translation; highlight numbers.
 - Target latency: under 2s from sentence end to translation shown.

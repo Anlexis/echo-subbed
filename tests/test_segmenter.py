@@ -57,3 +57,28 @@ def test_long_speech_is_cut_at_the_quietest_recent_frame():
 
 def test_flush_when_idle_returns_nothing():
     assert Segmenter().flush() == []
+
+
+def test_spans_report_speech_start_and_end_on_the_channel_clock():
+    seg = Segmenter()
+    out, spans = [], []
+    for i, p in enumerate([0.0] * 20 + [0.9] * 30 + [0.0] * 20 + [0.9] * 30 + [0.0] * 20):
+        got = seg.push(np.full(FRAME, i, dtype=np.float32), p)
+        out += got
+        spans += seg.spans
+    assert len(out) == len(spans) == 2
+    (s1, e1), (s2, e2) = spans
+    assert (round(s1 / FRAME_S), round(e1 / FRAME_S)) == (20, 50)  # pre-roll and tail excluded
+    assert (round(s2 / FRAME_S), round(e2 / FRAME_S)) == (70, 100)
+    assert round((s2 - e1) / FRAME_S) == 20  # the pause between them
+
+
+def test_forced_cut_continues_with_no_gap():
+    seg = Segmenter()
+    spans = []
+    for i in range(300):
+        seg.push(np.full(FRAME, i, dtype=np.float32), 0.9)
+        spans += seg.spans
+    (start, end), = spans
+    assert start == 0.0 and seg.speech_start_s == end
+    assert seg.clock_s == 300 * FRAME_S

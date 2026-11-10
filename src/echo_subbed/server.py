@@ -2,8 +2,9 @@
 
 In person:  uv run echo-subbed                 then open http://127.0.0.1:8765
 Meetings:   uv run echo-subbed --app zoom      (mic + the app's audio, as two channels)
+Voice:      add --speak DEVICE, or --speak ja=DEVICE --speak zh=DEVICE (see --list-devices)
 Keys in the page: 0 = auto-detect, 1 = Chinese speaker, 2 = Japanese speaker (mic),
-F = floating always-on-top window.
+F = floating always-on-top window, V = voice on/off.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import queue
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator
 
@@ -25,8 +26,9 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 
 from .channels import Router
-from .pipeline import MODES, Interpreter
+from .pipeline import MODES, PAIR, Interpreter
 from .segmenter import FRAME, SAMPLE_RATE
+from .speech import HeldSpeech, Speaker, output_devices, per_language
 
 log = logging.getLogger("echo_subbed")
 STATIC = Path(__file__).parent / "static"
@@ -56,6 +58,10 @@ class Hub:
         if event["type"] == "status":
             self.status = {**self.status, **event}
         elif event["type"] == "source":
+            for s in reversed(self.sentences):
+                if s["source"]["id"] == event["id"]:  # a line revised after the speaker carried on
+                    s["source"] = event
+                    return
             self.sentences.append({"source": event, "translation": None})
         elif event["type"] == "translation":
             for s in reversed(self.sentences):
@@ -177,6 +183,11 @@ class Config:
     mic_lang: str = "auto"
     app_lang: str = "zh"  # the channel decides the language: the far side speaks this
     echo_gate: bool = True
+    speak: dict = field(default_factory=dict)  # {"ja": output device for spoken Japanese, ...}
+    voices: dict = field(default_factory=dict)  # {"ja": voice name, ...}; defaults in speech.py
+    voice_rate: int | None = None  # words per minute; None = the voice's normal pace
+    half_duplex: bool = True  # ignore the mic while the tool is speaking
+    merge_gap_s: float = 2.0  # speaker resumes within this long: extend the same line (0 = off)
     timing_log: Path | None = Path("logs/timings.jsonl")
 
     @property
@@ -196,10 +207,17 @@ class Engine(threading.Thread):
             self.modes["app"] = cfg.app_lang
             self.labels["app"] = cfg.app or "App"
         self.stop_event = threading.Event()
+        self.speaker = Speaker(cfg.speak, cfg.voices, cfg.voice_rate)
 
     def _status(self, **extra) -> dict:
         channels = {ch: {"label": self.labels[ch], "mode": m} for ch, m in self.modes.items()}
-        return {"type": "status", "mode": self.modes["mic"], "channels": channels, **extra}
+        voice = {"available": self.speaker.available, "on": self.speaker.enabled,
+                 "devices": self.speaker.devices}
+        return {"type": "status", "mode": self.modes["mic"], "channels": channels, "voice": voice, **extra}
+
+    def set_voice(self, on: bool) -> None:
+        self.speaker.enabled = bool(on)
+        self.hub.emit(self._status())
 
     def set_mode(self, mode: str, channel: str = "mic") -> None:
         if mode in MODES and channel in self.modes:
@@ -236,7 +254,7 @@ class Engine(threading.Thread):
         if cfg.timing_log:
             cfg.timing_log.parent.mkdir(parents=True, exist_ok=True)
         log.info("models ready (%d glossary terms)", len(glossary.terms))
-        return vads, Interpreter(asr, mt, glossary, timing_log=cfg.timing_log)
+        return vads, Interpreter(asr, mt, glossary, timing_log=cfg.timing_log, merge_gap_s=cfg.merge_gap_s)
 
     def _sources(self) -> dict[str, Iterator[Block]]:
         cfg, stop = self.cfg, self.stop_event
@@ -259,24 +277,44 @@ class Engine(threading.Thread):
         router = Router(list(sources), echo_gate=gate)
         buffers = {ch: np.zeros(0, dtype=np.float32) for ch in sources}
 
-        def handle(channel: str, sentence: np.ndarray, waited_ms: float = 0.0) -> None:
+        speaker = self.speaker
+        if speaker.available:
+            speaker.start()
+            log.info("voice: %s", ", ".join(f"{lang} -> {dev}" for lang, dev in speaker.devices.items()))
+        mute_mic = self.cfg.half_duplex and speaker.available
+
+        # Voice waits until a line can no longer be extended; text does not.
+        held = HeldSpeech(speaker.say, self.cfg.merge_gap_s)
+
+        def handle(channel: str, sentence: np.ndarray, span: tuple[float, float], waited_ms: float = 0.0) -> None:
+            def emit(event: dict) -> None:
+                hub.emit(event)
+                if event["type"] == "translation" and speaker.available:
+                    held.update(channel, event["id"], event["text"], event["lang"], span[1])
+
             hub.emit({"type": "status", "state": "translating"})
-            interpreter.handle(sentence, hub.emit, waited_ms, mode=self.modes[channel], channel=channel)
+            interpreter.handle(sentence, emit, waited_ms, mode=self.modes[channel], channel=channel, span=span)
 
         hub.emit(self._status(state="listening", detail=""))
         for channel, audio, captured in merged(sources):
             buf = np.concatenate([buffers[channel], audio])
+            seg = router.segs[channel]
             while len(buf) >= FRAME:
                 frame, buf = buf[:FRAME], buf[FRAME:]
                 was_speaking = router.speaking
-                sentences = router.push(channel, frame, vads[channel].prob(frame))
-                for sentence in sentences:
-                    handle(channel, sentence, (time.monotonic() - captured) * 1000)
+                prob = vads[channel].prob(frame)
+                if mute_mic and channel == "mic" and speaker.active_at(captured):
+                    prob = 0.0  # half-duplex: don't translate our own translated voice
+                sentences = router.push(channel, frame, prob)
+                for sentence, span in zip(sentences, list(router.spans)):
+                    handle(channel, sentence, span, (time.monotonic() - captured) * 1000)
+                held.tick(channel, seg.clock_s, seg.speech_start_s)
                 if sentences or router.speaking != was_speaking:
                     hub.emit({"type": "status", "state": "hearing" if router.speaking else "listening"})
             buffers[channel] = buf
-        for channel, sentence in router.flush():
-            handle(channel, sentence)
+        for channel, sentence, span in router.flush():
+            handle(channel, sentence, span)
+        held.flush()
         hub.emit(self._status(state="stopped", detail="Audio file finished"))
 
 
@@ -315,6 +353,8 @@ def create_app(hub: Hub, engine=None) -> FastAPI:
                         engine.set_mode(msg["mode"], msg.get("channel", "mic"))
                     else:
                         await hub.broadcast({"type": "status", "mode": msg["mode"]})
+                elif msg.get("type") == "voice" and engine and hasattr(engine, "set_voice"):
+                    engine.set_voice(bool(msg.get("on")))
         except WebSocketDisconnect:
             pass
         finally:
@@ -338,6 +378,18 @@ def main() -> None:
                     help="language spoken into the mic (default: auto)")
     ap.add_argument("--no-echo-gate", action="store_true",
                     help="keep mic sentences that overlap app audio (use with headphones)")
+    ap.add_argument("--speak", action="append", metavar="[LANG=]DEVICE",
+                    help='speak translations aloud on this output ("default" = system output). '
+                         'Plain DEVICE speaks every language there; ja=DEVICE / zh=DEVICE sends the '
+                         'translation INTO that language to its own output. Repeatable.')
+    ap.add_argument("--voice", action="append", metavar="LANG=NAME",
+                    help="voice for a language, e.g. ja=Kyoko (see `say -v ?`). Repeatable.")
+    ap.add_argument("--voice-rate", type=int, help="speaking speed in words per minute")
+    ap.add_argument("--full-duplex", action="store_true",
+                    help="keep listening to the mic while the tool speaks (only if the mic cannot hear it)")
+    ap.add_argument("--merge-gap", type=float, default=Config.merge_gap_s, metavar="SECONDS",
+                    help="a speaker who resumes within this long extends the same subtitle line, "
+                         "which is re-translated in place (default 2.0; 0 = never join)")
     ap.add_argument("--file", help="play this audio file instead of the microphone")
     ap.add_argument("--app-file", help="play this audio file as the app channel (testing)")
     ap.add_argument("--asr", default=Config.asr)
@@ -354,6 +406,7 @@ def main() -> None:
         import sounddevice as sd
 
         print(sd.query_devices())
+        print("\nOutputs for --speak:\n" + output_devices())
         return
     if args.list_apps:
         try:
@@ -368,7 +421,9 @@ def main() -> None:
     engine = Engine(hub, Config(
         asr=args.asr, mt=args.mt, glossary=args.glossary, device=device, file=args.file,
         app=args.app, app_file=args.app_file, mic_lang=args.mic_lang, app_lang=args.app_lang,
-        echo_gate=not args.no_echo_gate))
+        echo_gate=not args.no_echo_gate, speak=per_language(args.speak, PAIR),
+        voices=per_language(args.voice, PAIR), voice_rate=args.voice_rate,
+        half_duplex=not args.full_duplex, merge_gap_s=max(0.0, args.merge_gap)))
     print(f"\n  Subtitles: http://127.0.0.1:{args.port}\n")
     uvicorn.run(create_app(hub, engine), host="127.0.0.1", port=args.port, log_level="warning")
 

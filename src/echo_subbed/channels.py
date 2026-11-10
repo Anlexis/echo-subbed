@@ -31,28 +31,32 @@ class Router:
         return any(s.in_speech for s in self.segs.values())
 
     def push(self, channel: str, frame: np.ndarray, prob: float) -> list[np.ndarray]:
+        """Returns completed sentences; self.spans holds their (start, end) times."""
         seg = self.segs[channel]
-        if not self.echo_gate:
-            return seg.push(frame, prob)
-        listener, source = self.echo_gate
-        if channel == source:
-            if prob >= seg.threshold and self.segs[listener].in_speech:
+        self.spans: list[tuple[float, float]] = []
+        gated = self.echo_gate and channel == self.echo_gate[0]
+        if self.echo_gate and channel == self.echo_gate[1]:
+            if prob >= seg.threshold and self.segs[self.echo_gate[0]].in_speech:
                 self._overlap += 1
-            return seg.push(frame, prob)
-        if channel != listener:
-            return seg.push(frame, prob)
         sentences = seg.push(frame, prob)
+        if not gated:
+            self.spans = list(seg.spans)
+            return sentences
         kept = []
-        for sentence in sentences:
-            frames = len(sentence) / len(frame)
-            if self._overlap / frames > self.gate_ratio:
+        for sentence, span in zip(sentences, seg.spans):
+            if self._overlap / (len(sentence) / len(frame)) > self.gate_ratio:
                 self.dropped += 1
             else:
                 kept.append(sentence)
+                self.spans.append(span)
             self._overlap = 0
         if not seg.in_speech:
             self._overlap = 0
         return kept
 
-    def flush(self) -> list[tuple[str, np.ndarray]]:
-        return [(ch, s) for ch, seg in self.segs.items() for s in seg.flush()]
+    def flush(self) -> list[tuple[str, np.ndarray, tuple[float, float]]]:
+        out = []
+        for ch, seg in self.segs.items():
+            sentences = seg.flush()
+            out += [(ch, s, span) for s, span in zip(sentences, seg.spans)]
+        return out
