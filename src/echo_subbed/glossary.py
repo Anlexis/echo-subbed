@@ -19,7 +19,8 @@ from rapidfuzz.distance import Levenshtein
 
 from .textnorm import to_traditional
 
-LANGS = ("zh", "ja")
+from .languages import LANGUAGES
+
 KANA_MIN = 5  # shorter katakana words are too easy to confuse
 KANA_SIMILARITY = 0.8  # e.g. one or two characters off in a 10-character name
 _KATAKANA = re.compile(r"[ァ-ヴー・]+")
@@ -32,9 +33,17 @@ class Term:
     zh: str  # how it is written in Chinese (defaults to term)
     ja: str  # how it is written in Japanese (defaults to term)
     aliases: tuple[str, ...] = ()  # sounds-like variants, any language
+    forms: dict = field(default_factory=dict)  # spellings in other languages: {"ko": "..."}
 
     def form(self, lang: str) -> str:
-        return self.zh if lang == "zh" else self.ja
+        if lang == "zh":
+            return self.zh
+        if lang == "ja":
+            return self.ja
+        return self.forms.get(lang, self.term)
+
+    def all_forms(self) -> set[str]:
+        return {self.term, self.zh, self.ja, *self.forms.values()}
 
 
 def _pattern(variant: str) -> str:
@@ -56,7 +65,9 @@ class Glossary:
         for raw in data.get("terms") or []:
             if isinstance(raw, str):
                 raw = {"term": raw}
-            term = str(raw.get("term") or raw.get("zh") or raw.get("ja") or "").strip()
+            extra = {code: str(raw[code]).strip() for code in LANGUAGES
+                     if code not in ("zh", "ja") and str(raw.get(code) or "").strip()}
+            term = str(raw.get("term") or raw.get("zh") or raw.get("ja") or next(iter(extra.values()), "")).strip()
             if not term:
                 continue
             sounds = [*(raw.get("sounds_like") or ()), *(raw.get("aliases") or ())]
@@ -66,18 +77,19 @@ class Glossary:
                     zh=str(raw.get("zh") or term).strip(),
                     ja=str(raw.get("ja") or term).strip(),
                     aliases=tuple(str(a).strip() for a in sounds if str(a).strip()),
+                    forms=extra,
                 )
             )
         return cls(terms)
 
-    def hotwords(self, lang: str | None = None) -> list[str]:
-        """Correct spellings to bias ASR toward. lang=None covers both languages.
+    def hotwords(self, lang: str | None = None, pair: tuple[str, str] = ("zh", "ja")) -> list[str]:
+        """Correct spellings to bias ASR toward. lang=None covers both languages of the pair.
 
         Sounds-like variants are left out on purpose: they are the wrong spellings.
         """
         seen: dict[str, None] = {}
         for t in self.terms:
-            forms = [t.zh, t.ja] if lang is None else [t.form(lang)]
+            forms = [t.form(code) for code in pair] if lang is None else [t.form(lang)]
             if t.term.isascii():
                 forms.insert(0, t.term)  # English terms are said as-is in either language
             for f in forms:
@@ -98,7 +110,7 @@ class Glossary:
                     rules.setdefault(target, target)
             for t in self.terms:
                 target = t.form(lang)
-                variants = {t.term, *(t.form(code) for code in LANGS), *t.aliases}
+                variants = {*t.all_forms(), *t.aliases}
                 if lang == "zh":
                     variants |= {to_traditional(v) for v in variants}
                 for v in variants:

@@ -18,17 +18,17 @@ from typing import Callable
 import numpy as np
 
 from .glossary import Glossary, GlossaryFile
+from .languages import DEFAULT_PAIR, LANGUAGES, other
 from .textnorm import jp_to_traditional, number_spans, to_simplified, to_traditional, tokens
 
 log = logging.getLogger("echo_subbed")
 
-PAIR = ("zh", "ja")
-OTHER = {"zh": "ja", "ja": "zh"}
-MODES = ("auto", *PAIR)  # auto = the model decides per sentence; zh/ja = locked
+PAIR = DEFAULT_PAIR  # the default; an Interpreter can be given any pair
+MODES = ("auto", *PAIR)  # auto = the model decides per sentence; a code = locked to it
 SAMPLE_RATE = 16000
 # What the recogniser writes when it hears a cough or room noise.
-FILLERS = {"嗯", "啊", "哦", "呃", "唔", "欸", "あ", "え", "ん", "うん", "ええ"}
-COMMA = {"zh": "，", "ja": "、"}
+FILLERS = {"嗯", "啊", "哦", "呃", "唔", "欸", "あ", "え", "ん", "うん", "ええ",
+           "uh", "um", "hm", "hmm", "mm", "oh", "ah", "eh", "음", "어", "아"}
 # Measured on 80 clips: real speech scored 0.73 or more even when cut to 1 s, while
 # noise transcribed as a stray character ("你。", "是。") mostly scored below that.
 BLIP_CERTAINTY = 0.72
@@ -70,8 +70,8 @@ def join_pieces(first: str, second: str, lang: str) -> str:
     """
     first, second = first.rstrip(), second.lstrip()
     if first.endswith(("。", ".")):
-        first = first[:-1] + COMMA[lang]
-    elif first and first[-1].isascii() and first[-1].isalnum() and second[:1].isascii():
+        first = first[:-1] + LANGUAGES[lang].comma
+    elif first and first[-1].isascii() and second[:1].isascii():
         first += " "
     return first + second
 
@@ -90,10 +90,12 @@ class _Line:
 
 class Interpreter:
     def __init__(self, asr, mt, glossary: Glossary | GlossaryFile | None = None, mode: str = "auto",
-                 timing_log: Path | None = None, merge_gap_s: float = 2.0, max_merged_s: float = 16.0):
+                 timing_log: Path | None = None, merge_gap_s: float = 2.0, max_merged_s: float = 16.0,
+                 pair: tuple[str, str] = DEFAULT_PAIR):
         self.asr, self.mt = asr, mt
         self._glossary = glossary or Glossary()
         self.mode = mode
+        self.pair = pair  # the two languages of this meeting
         self.timing_log = timing_log
         self.merge_gap_s = merge_gap_s  # resume within this long = same utterance (0 = never join)
         self.max_merged_s = max_merged_s  # a joined line never grows past this much audio
@@ -120,12 +122,14 @@ class Interpreter:
         """
         mode = mode or self.mode  # read once: a key press mid-sentence applies to the next one
         glossary = self.glossary
-        hotwords = (glossary.hotwords() if mode == "auto" else glossary.hotwords(mode)) or None
+        pair = self.pair
+        hotwords = (glossary.hotwords(pair=pair) if mode == "auto" else glossary.hotwords(mode)) or None
         if mode == "auto":
-            res = self.asr.transcribe(audio, pair=PAIR, hotwords=hotwords)
+            res = self.asr.transcribe(audio, pair=pair, hotwords=hotwords)
         else:
             res = self.asr.transcribe(audio, lang=mode, hotwords=hotwords)
-        lang = res.lang if res.lang in PAIR else PAIR[0]
+        lang = res.lang if res.lang in pair else pair[0]
+        target = other(pair, lang)
         certainty = getattr(res, "certainty", None)
         if is_noise(res.text, lang) or is_prompt_echo(res.text, hotwords) or is_unsure_blip(res.text, lang, certainty):
             log.info("dropped as noise (%s): %r", channel, res.text[:60])
@@ -157,14 +161,14 @@ class Interpreter:
             "parts": number_spans(line.text), "auto": mode == "auto", "revised": joined,
             "confidence": res.confidence, "asr_ms": round(res.ms),
         })
-        out = self.mt.translate(line.text, lang, OTHER[lang], glossary)
+        out = self.mt.translate(line.text, lang, target, glossary)
         shown = out.text
-        if OTHER[lang] == "zh":
+        if target == "zh":
             shown = jp_to_traditional(shown)  # names copied over in Japanese form: 渡辺 -> 渡邊
-        shown = glossary.correct(shown, OTHER[lang])
+        shown = glossary.correct(shown, target)
         total = waited_ms + res.ms + out.ms
         emit({
-            "type": "translation", "id": line.id, "lang": OTHER[lang], "text": shown,
+            "type": "translation", "id": line.id, "lang": target, "text": shown,
             "parts": number_spans(shown), "revised": joined,
             "mt_ms": round(out.ms), "total_ms": round(total),
         })

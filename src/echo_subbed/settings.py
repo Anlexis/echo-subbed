@@ -18,12 +18,13 @@ from pathlib import Path
 import yaml
 
 from .glossary import Glossary, Term
+from .languages import DEFAULT_PAIR, LANGUAGES
 
 SETTINGS_FILE = Path("settings.json")
 REPO_ID = re.compile(r"[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*")
-VOICE_LOCALES = {"ja": "ja_JP", "zh": "zh_TW"}
-LANGUAGE_NAMES = {"ja": "Japanese", "zh": "Chinese"}
-SAMPLES = {"ja": "こんにちは。これは音声のテストです。", "zh": "你好，這是語音測試。"}
+VOICE_LOCALES = {code: lang.voice_locale for code, lang in LANGUAGES.items()}
+LANGUAGE_NAMES = {code: lang.name for code, lang in LANGUAGES.items()}
+SAMPLES = {code: lang.sample for code, lang in LANGUAGES.items()}
 
 
 # ---- models --------------------------------------------------------------------
@@ -171,7 +172,7 @@ _VOICE_LINE = re.compile(r"^(.+?)\s+([a-z]{2}_[A-Z]{2})\s+#")
 
 
 def parse_voices(listing: str) -> dict[str, list[str]]:
-    """`say -v ?` output -> {"ja": [voice names], "zh": [...]}."""
+    """`say -v ?` output -> {"ja": [voice names], "zh": [...], ...} for every known language."""
     by_locale: dict[str, list[str]] = {}
     for line in listing.splitlines():
         m = _VOICE_LINE.match(line)
@@ -238,36 +239,44 @@ TERMS_HEADER = """\
 
 def _has_english_name(t: Term) -> bool:
     """An entry led by an English term (a product), as opposed to a person's
-    name given only as its Chinese and Japanese spellings."""
-    return t.term.isascii() or t.term not in (t.zh, t.ja)
+    name given only as its spellings in the meeting's languages."""
+    return t.term.isascii() or t.term not in (t.zh, t.ja, *t.forms.values())
 
 
-def terms_to_rows(glossary: Glossary) -> list[dict]:
-    """For the editor: a blank zh / ja means 'same as the English term'."""
+def terms_to_rows(glossary: Glossary, pair: tuple[str, str] = DEFAULT_PAIR) -> list[dict]:
+    """For the editor: one column per language of the pair; blank = same as the English term.
+
+    Spellings in languages outside the pair ride along in "other" so saving keeps them.
+    """
     rows = []
     for t in glossary.terms:
         named = _has_english_name(t)
-        rows.append({
-            "term": t.term if named else "",
-            "zh": "" if named and t.zh == t.term else t.zh,
-            "ja": "" if named and t.ja == t.term else t.ja,
-            "sounds_like": list(t.aliases),
-        })
+        row = {"term": t.term if named else "", "sounds_like": list(t.aliases)}
+        for code in pair:
+            row[code] = "" if named and t.form(code) == t.term else t.form(code)
+        row["other"] = {code: t.form(code) for code in LANGUAGES
+                        if code not in pair and t.form(code) != t.term}
+        rows.append(row)
     return rows
 
 
 def rows_to_terms(rows: list[dict]) -> list[Term]:
     terms = []
     for row in rows:
-        term, zh, ja = (str(row.get(k) or "").strip() for k in ("term", "zh", "ja"))
-        base = term or zh or ja
+        spell = {code: str(row.get(code) or "").strip() for code in LANGUAGES}
+        for code, text in (row.get("other") or {}).items():
+            if code in LANGUAGES and not spell[code]:
+                spell[code] = str(text).strip()
+        term = str(row.get("term") or "").strip()
+        base = term or next((v for v in spell.values() if v), "")
         if not base:
             continue  # an empty row in the editor
         sounds = row.get("sounds_like") or []
         if isinstance(sounds, str):
             sounds = re.split(r"[,、，]", sounds)
         aliases = tuple(dict.fromkeys(s.strip() for s in sounds if str(s).strip()))
-        terms.append(Term(term=base, zh=zh or base, ja=ja or base, aliases=aliases))
+        extra = {c: v for c, v in spell.items() if c not in ("zh", "ja") and v and v != base}
+        terms.append(Term(term=base, zh=spell["zh"] or base, ja=spell["ja"] or base, aliases=aliases, forms=extra))
     return terms
 
 
@@ -281,6 +290,7 @@ def save_terms(path: Path, rows: list[dict]) -> int:
             entry["zh"] = t.zh
         if t.ja != t.term or "term" not in entry:
             entry["ja"] = t.ja
+        entry.update(t.forms)
         if t.aliases:
             entry["sounds_like"] = list(t.aliases)
         entries.append(entry)

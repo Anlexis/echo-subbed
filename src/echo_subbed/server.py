@@ -29,7 +29,8 @@ from . import settings as st
 from .api import add_settings_routes
 from .channels import Router
 from .glossary import GlossaryFile
-from .pipeline import MODES, PAIR, Interpreter
+from .languages import DEFAULT_PAIR, LANGUAGES, describe, parse_pair
+from .pipeline import Interpreter
 from .segmenter import FRAME, SAMPLE_RATE
 from .sharing import COOKIE, JOIN_PAGE, Access, lan_address, new_code
 from .speech import HeldSpeech, Speaker, output_devices, per_language
@@ -190,8 +191,9 @@ class Config:
     file: str | None = None  # play a file as the mic channel
     app: str | None = None  # capture this app's audio as a second channel
     app_file: str | None = None  # play a file as the app channel (testing)
+    pair: tuple[str, str] = DEFAULT_PAIR  # the two languages of the meeting
     mic_lang: str = "auto"
-    app_lang: str = "zh"  # the channel decides the language: the far side speaks this
+    app_lang: str | None = None  # the channel decides the language; default: the first of the pair
     echo_gate: bool = True
     speak: dict = field(default_factory=dict)  # {"ja": output device for spoken Japanese, ...}
     voices: dict = field(default_factory=dict)  # {"ja": voice name, ...}; defaults in speech.py
@@ -211,10 +213,11 @@ class Engine(threading.Thread):
     def __init__(self, hub: Hub, cfg: Config):
         super().__init__(daemon=True, name="engine")
         self.hub, self.cfg = hub, cfg
+        self.pair = cfg.pair
         self.modes = {"mic": cfg.mic_lang}
         self.labels = {"mic": "Mic"}
         if cfg.has_app:
-            self.modes["app"] = cfg.app_lang
+            self.modes["app"] = cfg.app_lang or cfg.pair[0]
             self.labels["app"] = cfg.app or "App"
         self.stop_event = threading.Event()
         self.paused = False  # True: audio is thrown away, nothing is recognised
@@ -229,7 +232,7 @@ class Engine(threading.Thread):
         voice = {"available": self.speaker.available, "on": self.speaker.enabled,
                  "devices": self.speaker.devices}
         return {"type": "status", "mode": self.modes["mic"], "channels": channels, "voice": voice,
-                "paused": self.paused, **extra}
+                "paused": self.paused, "pair": describe(self.pair), **extra}
 
     def set_paused(self, on: bool) -> None:
         """Stop or resume listening. The engine loop notices on its next block of audio."""
@@ -250,7 +253,8 @@ class Engine(threading.Thread):
                 self.speaker.devices[lang] = device
             else:
                 self.speaker.devices.pop(lang, None)
-            st.save_choice("speak", dict(self.speaker.devices))
+            kept = {k: v for k, v in (st.load_saved().get("speak") or {}).items() if k not in self.pair}
+            st.save_choice("speak", {**kept, **self.speaker.devices})  # other pairs' outputs stay saved
         self.hub.emit(self._status())
 
     def request_model(self, kind: str, repo: str) -> None:
@@ -291,11 +295,12 @@ class Engine(threading.Thread):
     @staticmethod
     def _warm_up(interpreter: Interpreter) -> None:
         """So the first real sentence is not slow."""
-        interpreter.asr.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32), lang="zh")
-        interpreter.mt.translate("你好", "zh", "ja")
+        a, b = interpreter.pair
+        interpreter.asr.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32), lang=a)
+        interpreter.mt.translate(LANGUAGES[a].sample, a, b)
 
     def set_mode(self, mode: str, channel: str = "mic") -> None:
-        if mode in MODES and channel in self.modes:
+        if mode in ("auto", *self.pair) and channel in self.modes:
             self.modes[channel] = mode
             self.hub.emit(self._status())
 
@@ -320,7 +325,7 @@ class Engine(threading.Thread):
         self.hub.emit(self._status(state="loading", detail="Loading models…"))
         vads = {ch: SileroVad() for ch in self.modes}  # each channel keeps its own VAD state
         interpreter = Interpreter(QwenAsr(self.models["asr"]), HyMt(self.models["mt"]), self.glossary_file,
-                                  timing_log=cfg.timing_log, merge_gap_s=cfg.merge_gap_s)
+                                  timing_log=cfg.timing_log, merge_gap_s=cfg.merge_gap_s, pair=cfg.pair)
         self._warm_up(interpreter)
         if cfg.timing_log:
             cfg.timing_log.parent.mkdir(parents=True, exist_ok=True)
@@ -504,7 +509,7 @@ def create_app(hub: Hub, engine=None, access: Access | None = None, share_url: s
                 msg = await ws.receive_json()
                 if not owner:
                     continue  # viewers only watch
-                if msg.get("type") == "mode" and msg.get("mode") in MODES:
+                if msg.get("type") == "mode" and msg.get("mode") in ("auto", *getattr(engine, "pair", DEFAULT_PAIR)):
                     if engine:
                         engine.set_mode(msg["mode"], msg.get("channel", "mic"))
                     else:
@@ -544,10 +549,11 @@ def main() -> None:
     ap.add_argument("--list-devices", action="store_true")
     ap.add_argument("--app", help='also capture this app\'s audio, e.g. "zoom" or "teams" (see --list-apps)')
     ap.add_argument("--list-apps", action="store_true")
-    ap.add_argument("--app-lang", choices=MODES, default=Config.app_lang,
-                    help="language spoken on the app channel (default: zh)")
-    ap.add_argument("--mic-lang", choices=MODES, default=Config.mic_lang,
-                    help="language spoken into the mic (default: auto)")
+    ap.add_argument("--langs", default=",".join(DEFAULT_PAIR), metavar="A,B",
+                    help=f"the two languages of the meeting (default zh,ja). Known: {', '.join(LANGUAGES)}")
+    ap.add_argument("--app-lang", help="language spoken on the app channel (default: the first of --langs)")
+    ap.add_argument("--mic-lang", default=Config.mic_lang,
+                    help="language spoken into the mic (default: auto = detect between the two)")
     ap.add_argument("--no-echo-gate", action="store_true",
                     help="keep mic sentences that overlap app audio (use with headphones)")
     ap.add_argument("--speak", action="append", metavar="[LANG=]DEVICE",
@@ -577,6 +583,13 @@ def main() -> None:
     if args.setup:
         setup_models()
         return
+    try:
+        pair = parse_pair(args.langs)
+    except ValueError as exc:
+        ap.error(f"--langs: {exc}")
+    for flag, value in (("--app-lang", args.app_lang), ("--mic-lang", args.mic_lang)):
+        if value and value not in ("auto", *pair):
+            ap.error(f"{flag} must be auto or one of {', '.join(pair)}")
     if not args.download:
         # Never touch the network: use only models already on this Mac.
         os.environ.setdefault("HF_HUB_OFFLINE", "1")
@@ -602,12 +615,12 @@ def main() -> None:
         models[kind] = flag or saved.get(kind) or st.DEFAULTS[kind]
         if not flag and not args.download and not st.is_downloaded(models[kind]):
             models[kind] = st.DEFAULTS[kind]  # the saved choice was deleted from disk
-    speak = per_language(args.speak, PAIR) if args.speak else {k: v for k, v in (saved.get("speak") or {}).items() if k in PAIR}
-    voices = {**{k: v for k, v in (saved.get("voices") or {}).items() if k in PAIR}, **per_language(args.voice, PAIR)}
+    speak = per_language(args.speak, pair) if args.speak else {k: v for k, v in (saved.get("speak") or {}).items() if k in pair}
+    voices = {**{k: v for k, v in (saved.get("voices") or {}).items() if k in LANGUAGES}, **per_language(args.voice, pair)}
     hub = Hub()
     engine = Engine(hub, Config(
         asr=models["asr"], mt=models["mt"], glossary=args.glossary, device=device, file=args.file,
-        app=args.app, app_file=args.app_file, mic_lang=args.mic_lang, app_lang=args.app_lang,
+        app=args.app, app_file=args.app_file, pair=pair, mic_lang=args.mic_lang, app_lang=args.app_lang,
         echo_gate=not args.no_echo_gate, speak=speak, voices=voices, voice_rate=args.voice_rate,
         half_duplex=not args.full_duplex, merge_gap_s=max(0.0, args.merge_gap)))
     url = f"http://127.0.0.1:{args.port}"

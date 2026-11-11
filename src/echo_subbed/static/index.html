@@ -80,7 +80,7 @@
     display: inline-block; font-size: 12px; font-weight: 700; line-height: 1; vertical-align: .3em;
     padding: 3px 6px; margin-right: 8px; border-radius: 4px; color: var(--bg);
   }
-  .tag.zh { background: var(--zh); } .tag.ja { background: var(--ja); }
+  .tag.a { background: var(--zh); } .tag.b { background: var(--ja); }  /* first and second language of the pair */
   .who { font-size: 12px; margin-right: 8px; vertical-align: .3em; letter-spacing: .03em; text-transform: uppercase; }
   .num { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
   .ms { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); opacity: .7; }
@@ -155,10 +155,8 @@
 </head>
 <body>
 <header>
-  <div class="group segmented owner" role="group" aria-label="Who is speaking into the microphone">
-    <button data-mode="auto" aria-pressed="true"><kbd>0</kbd>自動 Auto</button>
-    <button data-mode="zh"><kbd>1</kbd>中文 → 日本語</button>
-    <button data-mode="ja"><kbd>2</kbd>日本語 → 中文</button>
+  <div class="group segmented owner" id="modes" role="group" aria-label="Who is speaking into the microphone">
+    <button data-mode="auto" aria-pressed="true"><kbd>0</kbd>Auto</button>
   </div>
   <div class="status" aria-live="polite"><span class="dot loading" id="dot"></span><span id="state">Connecting…</span></div>
   <div class="group">
@@ -169,7 +167,7 @@
   </div>
 </header>
 <p class="away" id="away" hidden>字幕はフローティングウィンドウに表示中です。<br>字幕正顯示在浮動視窗中。</p>
-<main id="list"><p class="empty" id="empty">話すと、ここに字幕が出ます。<br>開始說話後，字幕會顯示在這裡。</p></main>
+<main id="list"><p class="empty" id="empty">Subtitles appear here when someone speaks.<br>話すと、ここに字幕が出ます。<br>開始說話後，字幕會顯示在這裡。</p></main>
 
 <div class="scrim" id="scrim" hidden></div>
 <aside id="settings" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
@@ -243,8 +241,23 @@ const LABEL = {
   loading: "Loading models…", listening: "Listening", hearing: "Hearing speech",
   translating: "Translating", paused: "Paused, not listening", stopped: "Stopped", error: "Error", offline: "Disconnected, retrying…",
 };
-const TAG = { zh: "中", ja: "日" };
+let TAG = {}, SLOT = {}, pair = [];  // filled from the server: the meeting's two languages
 let ws, status = {};
+
+function tagFor(lang) { return el("span", { className: "tag " + (SLOT[lang] || "a"), textContent: TAG[lang] || lang }); }
+function showPair(languages) {
+  if (JSON.stringify(languages) === JSON.stringify(pair)) return;
+  pair = languages; TAG = {}; SLOT = {};
+  pair.forEach((l, i) => { TAG[l.code] = l.tag; SLOT[l.code] = i ? "b" : "a"; });
+  const box = $("modes");
+  box.querySelectorAll("[data-mode]:not([data-mode=auto])").forEach(b => b.remove());
+  pair.forEach((l, i) => {
+    const b = el("button", {}, el("kbd", { textContent: String(i + 1) }), `${l.native} → ${pair[1 - i].native}`);
+    b.dataset.mode = l.code; b.title = `Lock the microphone to ${l.name}`;
+    b.onclick = () => setMode(l.code);
+    box.append(b);
+  });
+}
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -259,7 +272,7 @@ function fill(node, parts) {
 }
 function sourceContent(src, e) {
   src.textContent = ""; src.lang = e.lang;
-  src.append(el("span", { className: "tag " + e.lang, textContent: TAG[e.lang] }));
+  src.append(tagFor(e.lang));
   const channels = status.channels || {};
   if (Object.keys(channels).length > 1 && channels[e.channel]) src.append(el("span", { className: "who", textContent: channels[e.channel].label }));
   const txt = el("span"); fill(txt, e.parts); src.append(txt);
@@ -286,6 +299,7 @@ function addTranslation(e) {
   row.scrollIntoView({ block: "end" });
 }
 function showStatus() {
+  if (status.pair) showPair(status.pair);
   const s = status.state || "loading";
   dot.className = "dot " + s;
   const detail = (s === "error" || s === "loading") && status.detail ? status.detail : "";
@@ -296,7 +310,7 @@ function showStatus() {
   const voice = status.voice || {};
   voiceBtn.hidden = !voice.available;
   voiceBtn.setAttribute("aria-pressed", String(!!voice.on));
-  voiceBtn.title = Object.entries(voice.devices || {}).map(([lang, dev]) => `${TAG[lang]} → ${dev}`).join("\n");
+  voiceBtn.title = Object.entries(voice.devices || {}).map(([lang, dev]) => `${TAG[lang] || lang} → ${dev}`).join("\n");
 }
 let viewer = false;
 function onEvent(e) {
@@ -403,10 +417,10 @@ function termCard(t) {
   const remove = el("button", { className: "remove", textContent: "Remove", type: "button" });
   remove.setAttribute("aria-label", "Remove this term");
   remove.onclick = () => { card.remove(); queueSave(); };
+  card.dataset.other = JSON.stringify(t.other || {});  // spellings in languages outside this meeting's pair
   card.append(
     field("English name", t.term || "", "optional", { name: "term" }),
-    field("中文", t.zh || "", "same as English", { name: "zh", lang: "zh-Hant" }),
-    field("日本語", t.ja || "", "same as English", { name: "ja", lang: "ja" }),
+    ...(settings.languages || pair).map(l => field(l.native, t[l.code] || "", "same as English", { name: l.code, lang: l.code })),
     el("div", { className: "last" },
       field("Gets mistaken for (separate with commas)", (t.sounds_like || []).join("、"), "optional", { name: "sounds_like" }),
       remove),
@@ -421,8 +435,10 @@ function renderTerms() {
   $("terms-state").className = "grow" + (settings.terms_error ? " note-err" : "");
 }
 function readTerms() {
-  return [...$("terms").querySelectorAll(".term")].map(card => Object.fromEntries(
-    [...card.querySelectorAll("input")].map(i => [i.name, i.value])));
+  return [...$("terms").querySelectorAll(".term")].map(card => ({
+    ...Object.fromEntries([...card.querySelectorAll("input")].map(i => [i.name, i.value])),
+    other: JSON.parse(card.dataset.other || "{}"),
+  }));
 }
 function queueSave() {
   termsDirty = true; clearTimeout(saveTimer);
@@ -442,7 +458,10 @@ $("add-term").onclick = () => {
 };
 
 // voice
-const HEARD_WHEN = { ja: "Heard when someone speaks Chinese", zh: "Heard when someone speaks Japanese" };
+function heardWhen(lang) {
+  const otherLang = (settings.languages || pair).find(l => l.code !== lang);
+  return otherLang ? `Heard when someone speaks ${otherLang.name}` : "";
+}
 function option(value, label, selected) { return el("option", { value, textContent: label, selected }); }
 function renderVoice() {
   const v = settings.voice, box = $("voices"); box.textContent = "";
@@ -461,8 +480,8 @@ function renderVoice() {
     const preview = el("button", { textContent: "Preview", type: "button" });
     preview.onclick = () => api("POST", "/api/voice/preview", { lang, voice: voice.value }).catch(showVoiceError);
     box.append(el("div", { className: "card" },
-      el("h4", {}, el("span", { className: "tag " + lang, textContent: TAG[lang] }), l.name + " voice"),
-      el("p", { className: "sub", textContent: HEARD_WHEN[lang] }),
+      el("h4", {}, tagFor(lang), l.name + " voice"),
+      el("p", { className: "sub", textContent: heardWhen(lang) }),
       el("div", { className: "voice-grid" },
         el("div", {}, el("label", { htmlFor: "out-" + lang, textContent: "Plays on" }), out),
         el("div", {}, el("label", { htmlFor: "voice-" + lang, textContent: "Voice" }), voice),
@@ -561,7 +580,7 @@ function onKey(e) {
   const key = e.key.toLowerCase();
   if (viewer && !["f", "+", "=", "-"].includes(key)) return;  // viewers only watch
   if (key === "p") { togglePause(); return; }
-  const mode = { "0": "auto", a: "auto", "1": "zh", "2": "ja" }[key];
+  const mode = { "0": "auto", a: "auto", "1": pair[0]?.code, "2": pair[1]?.code }[key];
   if (mode) setMode(mode);
   else if (key === "v") toggleVoice();
   else if (key === "s") settingsEl.hidden ? openSettings() : closeSettings();
@@ -570,7 +589,7 @@ function onKey(e) {
   else if (e.key === "-") resize(-3);
 }
 addEventListener("keydown", onKey);
-for (const b of document.querySelectorAll("[data-mode]")) b.onclick = () => setMode(b.dataset.mode);
+document.querySelector("[data-mode=auto]").onclick = () => setMode("auto");
 voiceBtn.onclick = toggleVoice;
 pauseBtn.onclick = togglePause;
 floatBtn.onclick = () => toggleFloat().catch(err => console.error(err));

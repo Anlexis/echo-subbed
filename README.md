@@ -24,6 +24,7 @@ Read it before changing anything.
 | Settings panel (terms, voice, models, display) | Built; model download and voice preview untested |
 | Sharing: read-along over the network, installer for colleagues | Built; installer tested on a fresh copy on one Mac only |
 | Pause button, downloadable transcript | Built; tested on recordings |
+| Other language pairs (`--langs`) | Built; only Chinese and Japanese are measured |
 
 ## Requirements
 
@@ -149,10 +150,26 @@ terms:
   (渡辺 → 渡邊). A name needs an entry only when it has look-alikes, such as
   斉藤 / 斎藤, which read differently in Chinese.
 
+### Other language pairs
+
+```bash
+uv run echo-subbed --langs en,ja        # English and Japanese
+uv run echo-subbed --langs zh,en --app zoom --app-lang en
+```
+
+`--langs A,B` sets the meeting's two languages (default `zh,ja`). The buttons,
+keys 1 and 2, voices and the terms editor follow the pair. Known languages:
+`zh` (Traditional Chinese), `ja`, `en`, `ko`, `de`, `fr`, `es`; add more in
+`src/echo_subbed/languages.py`. Only Chinese and Japanese have been measured;
+English and Korean were tried on a few synthesised sentences, and German, French
+and Spanish have not been tried at all. A term can carry a spelling for any
+language (`ko: 경사 하강법`).
+
 ### Other options
 
 | Flag | Does |
 | --- | --- |
+| `--langs A,B` | The meeting's two languages (default `zh,ja`) |
 | `--merge-gap SECONDS` | A speaker who resumes within this long extends the same line (default 2; 0 = off) |
 | `--asr`, `--mt` | Model ids from Hugging Face, overriding the settings panel |
 | `--file`, `--app-file` | Play a recording as the mic or app channel, for testing |
@@ -221,6 +238,7 @@ meeting app ┘   per channel   cutter    (Qwen3-ASR)   (Hy-MT2) └─ macOS vo
 | `pipeline.py` | One sentence in, subtitle events out; joining; noise filters |
 | `segmenter.py`, `channels.py` | Sentence cutting from VAD output; several channels and the echo gate |
 | `asr.py`, `mt.py` | Wrappers for Qwen3-ASR (mlx-audio) and Hy-MT2 (mlx-lm) |
+| `languages.py` | The known languages and what each model and macOS call them |
 | `glossary.py`, `textnorm.py` | Terms list and corrections; script conversion, scoring, number highlighting |
 | `speech.py` | Speaking with `say`, half-duplex timing, holding speech until a line is final |
 | `static/index.html` | The whole page: subtitles, floating window, settings panel |
@@ -233,7 +251,7 @@ Per-sentence timings print in the terminal and append to `logs/timings.jsonl`.
 
 ```bash
 uv sync
-uv run pytest            # 71 tests, about a second; needs no models, mic or network
+uv run pytest            # about 85 tests, about a second; needs no models, mic or network
 ```
 
 The tests cover everything that does not need audio hardware or a model:
@@ -290,6 +308,9 @@ cannot run the app for real.
 ## Known limits
 
 - Tested mostly on recordings and synthesised speech; real meetings will differ.
+- **Numbers can be mistranslated.** In one test "three hundred thousand dollars" became
+  三百萬美元 (three million). Check figures against the original line, which is why it is shown.
+- On battery with Low Power Mode on, a sentence takes about 3 s instead of 1 to 1.7 s.
 - A forced cut at 8 s can split a long sentence; joining repairs most of these.
 - Two complete sentences spoken within 2 s become one line.
 - The larger models in the settings panel show estimates until someone measures them.

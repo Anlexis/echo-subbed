@@ -11,7 +11,8 @@ from echo_subbed.samples import load_clips, spread
 def test_parse_asr_output():
     assert parse_output("language Chinese<asr_text>你好") == ("zh", "你好")
     assert parse_output("language Japanese<asr_text> こんにちは ") == ("ja", "こんにちは")
-    assert parse_output("language Korean<asr_text>x") == ("korean", "x")
+    assert parse_output("language Korean<asr_text>x") == ("ko", "x")
+    assert parse_output("language Thai<asr_text>x") == ("thai", "x")  # not a language we handle
     assert parse_output("language None<asr_text>") == (None, "")
     assert parse_output("plain text") == (None, "plain text")
     assert lang_code("ENGLISH") == "en"

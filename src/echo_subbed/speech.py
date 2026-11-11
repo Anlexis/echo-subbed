@@ -14,9 +14,11 @@ import time
 from collections import deque
 from typing import Callable
 
+from .languages import LANGUAGES
+
 log = logging.getLogger("echo_subbed")
 
-DEFAULT_VOICES = {"ja": "Kyoko", "zh": "Meijia"}
+DEFAULT_VOICES = {code: lang.voice for code, lang in LANGUAGES.items()}
 
 
 def say_command(text: str, voice: str, device: str | None, rate: int | None = None) -> list[str]:

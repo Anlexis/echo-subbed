@@ -7,6 +7,7 @@ import threading
 from fastapi import FastAPI, HTTPException
 
 from . import settings as st
+from .languages import describe
 
 
 def add_settings_routes(app: FastAPI, engine, downloads: st.Downloads | None = None) -> None:
@@ -32,13 +33,14 @@ def add_settings_routes(app: FastAPI, engine, downloads: st.Downloads | None = N
                 "device": speaker.devices.get(lang, ""),
                 "voices": voices()[lang],
             }
-            for lang in st.VOICE_LOCALES
+            for lang in engine.pair
         }
         current = glossary.current()
         return {
             "models": st.model_listing(engine.models, downloads),
             "voice": {"on": speaker.enabled, "outputs": st.output_names(), "languages": languages},
-            "terms": st.terms_to_rows(current),
+            "terms": st.terms_to_rows(current, engine.pair),
+            "languages": describe(engine.pair),
             "terms_error": glossary.error,
         }
 
@@ -67,7 +69,7 @@ def add_settings_routes(app: FastAPI, engine, downloads: st.Downloads | None = N
     @app.post("/api/voice")
     def set_voice(body: dict) -> dict:
         lang = body.get("lang")
-        if lang not in st.VOICE_LOCALES:
+        if lang not in engine.pair:
             raise HTTPException(400, "unknown language")
         if "voice" in body:
             if body["voice"] not in voices()[lang]:
@@ -83,7 +85,7 @@ def add_settings_routes(app: FastAPI, engine, downloads: st.Downloads | None = N
     @app.post("/api/voice/preview")
     def preview_voice(body: dict) -> dict:
         lang, voice = body.get("lang"), body.get("voice")
-        if lang not in st.VOICE_LOCALES or voice not in voices()[lang]:
+        if lang not in engine.pair or voice not in voices()[lang]:
             raise HTTPException(400, "voice not installed")
         speaker = engine.speaker
         device = speaker.devices.get(lang) or "default"

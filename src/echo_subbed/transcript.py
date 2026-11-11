@@ -6,7 +6,9 @@ import csv
 import io
 import time
 
-LANGUAGE = {"zh": "中文", "ja": "日本語"}
+from .languages import LANGUAGES
+
+LANGUAGE = {code: lang.native for code, lang in LANGUAGES.items()}
 
 
 class Transcript:

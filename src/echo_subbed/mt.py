@@ -6,10 +6,11 @@ import time
 from dataclasses import dataclass
 
 from .glossary import Glossary
+from .languages import LANGUAGES
 from .textnorm import to_traditional
 
 # Hy-MT2 wants the target language named in the prompt's own language.
-TARGET_NAMES = {"zh": "繁体中文", "ja": "日语"}
+TARGET_NAMES = {code: lang.mt_zh for code, lang in LANGUAGES.items()}
 
 
 @dataclass
@@ -19,8 +20,20 @@ class MtResult:
     tokens: int
 
 
-def build_prompt(text: str, tgt: str, terms: list[tuple[str, str]] | None = None) -> str:
-    """Hy-MT2's documented prompt, with its terminology block when terms apply."""
+def build_prompt(text: str, tgt: str, terms: list[tuple[str, str]] | None = None, src: str | None = None) -> str:
+    """Hy-MT2's documented prompt, with its terminology block when terms apply.
+
+    The model card asks for a Chinese prompt when Chinese is one side of the
+    pair, and an English prompt between two other languages.
+    """
+    if src is not None and "zh" not in (src, tgt):
+        head = ""
+        if terms:
+            head = "Reference the following translations:\n" + "".join(f"{s} translates to {t}\n" for s, t in terms) + "\n"
+        return (
+            f"{head}Translate the following text into {LANGUAGES[tgt].mt_en}. Note that you should "
+            f"only output the translated result without any additional explanation:\n\n{text}"
+        )
     head = ""
     if terms:
         head = "参考下面的翻译：\n" + "".join(f"{s} 翻译成 {t}\n" for s, t in terms) + "\n"
@@ -56,7 +69,7 @@ class HyMt:
         t0 = time.perf_counter()
         terms = glossary.matches(text, src, tgt) if glossary else None
         prompt = self.tok.apply_chat_template(
-            [{"role": "user", "content": build_prompt(text, tgt, terms)}],
+            [{"role": "user", "content": build_prompt(text, tgt, terms, src)}],
             add_generation_prompt=True,
         )
         pieces, count = [], 0

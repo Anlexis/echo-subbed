@@ -12,10 +12,10 @@ from rapidfuzz.distance import Levenshtein
 
 # One token per CJK character (Han, kana), one token per Latin/digit run.
 _TOKEN = re.compile(
-    r"[a-z0-9]+(?:'[a-z]+)?"
-    r"|[぀-ヿ㐀-䶿一-鿿豈-﫿々〆ー]"
+    r"[a-z0-9\u00c0-\u024f]+(?:'[a-z]+)?"  # a Latin word, accents included
+    r"|[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7a3々〆ー]"  # one CJK or Hangul character
 )
-_LATIN = re.compile(r"[a-z]")
+_LATIN = re.compile(r"[a-z\u00c0-\u024f]")
 
 
 @lru_cache(maxsize=None)

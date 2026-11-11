@@ -40,7 +40,7 @@ with English terms mixed in) and Japanese. Users: me (reads both) and my supervi
    floating window on a shared screen; keep it minimal and readable from a distance.
 4. DONE, awaiting my test (signed .app still open): sharing: one-command install + launcher for Mac colleagues; subtitle page
    viewable by others on the office network; signed .app later. No Windows port.
-5. Any language pair, not only zh/ja (`--langs`).
+5. DONE, awaiting my test: any language pair, not only zh/ja (`--langs`).
 6. DONE, awaiting my test: pause-listening button; saved transcript (Zoom/Teams already have one).
 - Dropped for now: click-a-word-to-fix in the live page. Fixing needs someone who
   reads the source language; the terms list covers the need.

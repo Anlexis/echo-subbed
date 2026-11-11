@@ -18,7 +18,9 @@ Tingting            zh_CN    # 你好！我叫婷婷。
 
 
 def test_parse_voices_and_outputs():
-    assert st.parse_voices(SAY_VOICES) == {"ja": ["Eddy (Japanese (Japan))", "Kyoko"], "zh": ["Meijia"]}
+    voices = st.parse_voices(SAY_VOICES)
+    assert voices["ja"] == ["Eddy (Japanese (Japan))", "Kyoko"] and voices["zh"] == ["Meijia"]
+    assert voices["en"] == ["Samantha"] and voices["ko"] == []  # zh_CN is not Taiwan Mandarin
     twice = "Kyoko (Japanese (Japan)) ja_JP    # a\nKyoko (Japanese (Japan)) ja_JP    # b\n"
     assert st.parse_voices(twice)["ja"] == ["Kyoko (Japanese (Japan))"]  # listed once
     assert st.match_voice("Kyoko", ["Eddy (Japanese (Japan))", "Kyoko (Japanese (Japan))"]) == "Kyoko (Japanese (Japan))"
@@ -45,10 +47,25 @@ def test_terms_round_trip_through_the_editor_and_the_file(tmp_path):
     assert g.terms[0].aliases == ("エージェンティックスター", "agentic start")
     assert g.terms[1].aliases == ("斎藤", "齋藤")  # duplicates removed
     assert st.terms_to_rows(g) == [
-        {"term": "Agentic Star", "zh": "", "ja": "", "sounds_like": ["エージェンティックスター", "agentic start"]},
-        {"term": "", "zh": "齊藤", "ja": "斉藤", "sounds_like": ["斎藤", "齋藤"]},
-        {"term": "gradient descent", "zh": "", "ja": "勾配降下法", "sounds_like": []},
+        {"term": "Agentic Star", "zh": "", "ja": "", "sounds_like": ["エージェンティックスター", "agentic start"], "other": {}},
+        {"term": "", "zh": "齊藤", "ja": "斉藤", "sounds_like": ["斎藤", "齋藤"], "other": {}},
+        {"term": "gradient descent", "zh": "", "ja": "勾配降下法", "sounds_like": [], "other": {}},
     ]
+
+
+def test_terms_in_other_languages_survive_an_edit_in_another_pair(tmp_path):
+    path = tmp_path / "glossary.yaml"
+    path.write_text("terms:\n  - term: gradient descent\n    ja: 勾配降下法\n    ko: 경사 하강법\n", encoding="utf-8")
+    g = Glossary.load(path)
+    assert g.terms[0].form("ko") == "경사 하강법" and g.terms[0].form("en") == "gradient descent"
+    rows = st.terms_to_rows(g, ("zh", "ja"))  # editing while the meeting is zh/ja
+    assert rows == [{"term": "gradient descent", "zh": "", "ja": "勾配降下法", "sounds_like": [], "other": {"ko": "경사 하강법"}}]
+    rows[0]["zh"] = "梯度下降"
+    st.save_terms(path, rows)
+    again = Glossary.load(path).terms[0]
+    assert (again.zh, again.ja, again.form("ko")) == ("梯度下降", "勾配降下法", "경사 하강법")
+    assert st.terms_to_rows(Glossary.load(path), ("en", "ko"))[0]["ko"] == "경사 하강법"
+    assert Glossary.load(path).hotwords(pair=("en", "ko")) == ["gradient descent", "경사 하강법"]
 
 
 def test_saved_choices(tmp_path):
@@ -125,6 +142,7 @@ class FakeEngine:
         self.speaker = Speaker({"ja": "AirPods"}, run=lambda cmd, check=False: self.said.append(cmd))
         self.glossary_file = GlossaryFile(tmp_path / "glossary.yaml")
         self.models = dict(st.DEFAULTS)
+        self.pair = ("zh", "ja")
         self.said, self.requested, self.speech = [], [], []
 
     def request_model(self, kind, repo):
@@ -137,7 +155,7 @@ class FakeEngine:
 def test_settings_api(tmp_path, monkeypatch):
     monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
     fake_model(tmp_path / "hub", "mlx-community/Qwen3-ASR-0.6B-8bit")
-    monkeypatch.setattr(st, "installed_voices", lambda: {"ja": ["Kyoko", "Eddy (Japanese (Japan))"], "zh": ["Meijia"]})
+    monkeypatch.setattr(st, "installed_voices", lambda: {"ja": ["Kyoko", "Eddy (Japanese (Japan))"], "zh": ["Meijia"], "en": ["Samantha"]})
     monkeypatch.setattr(st, "output_names", lambda: ["MacBook Air Speakers", "AirPods"])
     engine = FakeEngine(tmp_path)
     app = FastAPI()
@@ -165,5 +183,6 @@ def test_settings_api(tmp_path, monkeypatch):
     assert client.post("/api/voice", json={"lang": "zh", "device": ""}).status_code == 200  # off
     assert engine.speech == [("ja", "Eddy (Japanese (Japan))", None), ("zh", None, "AirPods"), ("zh", None, "")]
     assert client.post("/api/voice", json={"lang": "ja", "voice": "Samantha"}).status_code == 400
+    assert client.post("/api/voice", json={"lang": "en", "voice": "Samantha"}).status_code == 400  # not in this meeting's pair
     assert client.post("/api/voice", json={"lang": "ja", "device": "Unplugged"}).status_code == 400
     assert client.post("/api/voice/preview", json={"lang": "ja", "voice": "Samantha"}).status_code == 400
