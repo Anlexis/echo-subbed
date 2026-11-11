@@ -23,6 +23,7 @@ Read it before changing anything.
 | Terms and names list | Built; tested on synthesised speech only |
 | Settings panel (terms, voice, models, display) | Built; model download and voice preview untested |
 | Sharing: read-along over the network, installer for colleagues | Built; installer tested on a fresh copy on one Mac only |
+| Pause button, downloadable transcript | Built; tested on recordings |
 
 ## Requirements
 
@@ -63,6 +64,7 @@ appears.
 | 0 | Auto-detect who is speaking into the mic (Chinese or Japanese) |
 | 1 | Lock the mic to a Chinese speaker (shows Japanese) |
 | 2 | Lock the mic to a Japanese speaker (shows Chinese) |
+| P | Pause or resume listening (for a private aside) |
 | F | Floating always-on-top subtitle window |
 | V | Voice on or off (when an output is set) |
 | S | Settings |
@@ -121,6 +123,10 @@ Press **S**. Choices are kept in `settings.json`; command-line flags win when gi
 - **Models:** switch between downloaded models, or download a larger one. Each
   shows download size, memory needed, and measured accuracy where available.
 - **Display:** subtitle text size.
+- **Sharing:** the address and code for people reading along.
+- **Transcript:** download everything shown so far, in both languages, as
+  Markdown or a spreadsheet file; or clear it. It lives in memory only and is
+  never written to disk unless you download it.
 
 ### Terms and names
 
@@ -211,6 +217,7 @@ meeting app ┘   per channel   cutter    (Qwen3-ASR)   (Hy-MT2) └─ macOS vo
 | `server.py` | Command line, audio sources, the engine loop, the page and WebSocket |
 | `api.py`, `settings.py` | Settings endpoints; model list, downloads, voices, saved choices |
 | `sharing.py` | Access code, read-only viewers, the code-entry page |
+| `transcript.py` | The session's lines, as Markdown or CSV |
 | `pipeline.py` | One sentence in, subtitle events out; joining; noise filters |
 | `segmenter.py`, `channels.py` | Sentence cutting from VAD output; several channels and the echo gate |
 | `asr.py`, `mt.py` | Wrappers for Qwen3-ASR (mlx-audio) and Hy-MT2 (mlx-lm) |

@@ -23,7 +23,11 @@
     font-size: 14px; color: var(--muted); background: transparent; white-space: nowrap;
     border: 1px solid var(--line); border-radius: var(--radius); padding: 7px 12px; cursor: pointer;
   }
-  button:hover:not(:disabled) { color: var(--text); border-color: var(--muted); }
+  a.button { font-size: 14px; color: var(--muted); border: 1px solid var(--line); border-radius: var(--radius);
+             padding: 7px 12px; text-decoration: none; white-space: nowrap; }
+  a.button.primary { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); font-weight: 600; }
+  button:hover:not(:disabled), a.button:hover { color: var(--text); border-color: var(--muted); }
+  a.button.primary:hover { color: var(--accent-ink); }
   button:disabled { opacity: .45; cursor: default; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   button[aria-pressed="true"], button.primary {
@@ -52,6 +56,7 @@
   .dot.translating { background: var(--accent); animation: pulse .5s infinite; }
   .dot.loading { background: var(--warn); animation: pulse 1.2s infinite; }
   .dot.error, .dot.offline { background: var(--err); }
+  .dot.paused { background: var(--muted); }
   @keyframes pulse { 50% { opacity: .35; transform: scale(1.5); } }
   @media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } * { transition: none !important; } }
 
@@ -157,6 +162,7 @@
   </div>
   <div class="status" aria-live="polite"><span class="dot loading" id="dot"></span><span id="state">Connecting…</span></div>
   <div class="group">
+    <button id="pause" class="owner" aria-pressed="false"><kbd>P</kbd>Pause</button>
     <button id="voice" class="owner" hidden aria-pressed="false"><kbd>V</kbd>Voice</button>
     <button id="float" hidden aria-pressed="false"><kbd>F</kbd>Float</button>
     <button id="open-settings" class="owner" aria-haspopup="dialog"><kbd>S</kbd>Settings</button>
@@ -177,6 +183,7 @@
     <button role="tab" id="tab-models" aria-controls="panel-models" aria-selected="false">Models</button>
     <button role="tab" id="tab-display" aria-controls="panel-display" aria-selected="false">Display</button>
     <button role="tab" id="tab-share" aria-controls="panel-share" aria-selected="false">Sharing</button>
+    <button role="tab" id="tab-transcript" aria-controls="panel-transcript" aria-selected="false">Transcript</button>
   </div>
 
   <section class="tabpanel" id="panel-terms" role="tabpanel" aria-labelledby="tab-terms">
@@ -211,6 +218,17 @@
     </div>
   </section>
 
+  <section class="tabpanel" id="panel-transcript" role="tabpanel" aria-labelledby="tab-transcript" hidden>
+    <p class="lead">Everything shown since the app started, in both languages. It is kept in memory only: nothing is written to disk unless you download it, and it is gone when the app closes.</p>
+    <div class="card bar" style="margin:0 0 10px">
+      <span class="grow" id="transcript-count"></span>
+      <a class="button primary" href="/api/transcript?format=md" download>Download (.md)</a>
+      <a class="button" href="/api/transcript?format=csv" download>For a spreadsheet (.csv)</a>
+    </div>
+    <div class="bar"><span class="grow">Clearing also empties the screen, here and for anyone reading along.</span>
+      <button id="clear-transcript">Clear</button></div>
+  </section>
+
   <section class="tabpanel" id="panel-share" role="tabpanel" aria-labelledby="tab-share" hidden>
     <p class="lead">Let people on the same network read the subtitles in their own browser, on any computer or phone. They can only watch.</p>
     <div id="share"></div>
@@ -220,10 +238,10 @@
 <script>
 const $ = id => document.getElementById(id);
 const list = $("list"), dot = $("dot"), stateEl = $("state");
-const voiceBtn = $("voice"), floatBtn = $("float"), away = $("away");
+const voiceBtn = $("voice"), floatBtn = $("float"), away = $("away"), pauseBtn = $("pause");
 const LABEL = {
   loading: "Loading models…", listening: "Listening", hearing: "Hearing speech",
-  translating: "Translating", stopped: "Stopped", error: "Error", offline: "Disconnected, retrying…",
+  translating: "Translating", paused: "Paused, not listening", stopped: "Stopped", error: "Error", offline: "Disconnected, retrying…",
 };
 const TAG = { zh: "中", ja: "日" };
 let ws, status = {};
@@ -273,6 +291,8 @@ function showStatus() {
   const detail = (s === "error" || s === "loading") && status.detail ? status.detail : "";
   stateEl.textContent = s === "loading" && detail ? detail : (LABEL[s] || s) + (detail ? ": " + detail : "");
   for (const b of document.querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", String(b.dataset.mode === status.mode));
+  pauseBtn.setAttribute("aria-pressed", String(!!status.paused));
+  pauseBtn.lastChild.textContent = status.paused ? "Resume" : "Pause";
   const voice = status.voice || {};
   voiceBtn.hidden = !voice.available;
   voiceBtn.setAttribute("aria-pressed", String(!!voice.on));
@@ -300,6 +320,7 @@ function connect() {
 }
 function send(message) { if (ws?.readyState === 1) ws.send(JSON.stringify(message)); }
 function setMode(mode) { send({ type: "mode", mode }); }
+function togglePause() { send({ type: "pause", on: !status.paused }); }
 function toggleVoice() { if (!voiceBtn.hidden) send({ type: "voice", on: !(status.voice && status.voice.on) }); }
 
 // ---- text size ----
@@ -344,7 +365,7 @@ async function loadSettings() {
     settings = await api("GET", "/api/settings");
   } catch (err) { $("terms-state").textContent = "Could not load settings: " + err.message; return; }
   if (!termsDirty && !settingsEl.querySelector("#terms input:focus")) renderTerms();
-  renderVoice(); renderModels(); renderShare();
+  renderVoice(); renderModels(); renderShare(); renderTranscript();
   const busy = status.state === "loading" || Object.values(settings.models).some(k => k.options && k.options.some(o => o.download && "percent" in o.download));
   clearTimeout(poll);
   if (busy && !settingsEl.hidden) poll = setTimeout(loadSettings, 1500);
@@ -457,6 +478,15 @@ function renderVoice() {
 function showVoiceError(err) { $("voice-hint").className = "hint note-err"; $("voice-hint").textContent = err.message; }
 $("voice-on").onchange = e => send({ type: "voice", on: e.target.checked });
 
+// transcript
+async function renderTranscript() {
+  try {
+    const { lines } = await api("GET", "/api/transcript/count");
+    $("transcript-count").textContent = lines === 1 ? "1 line so far" : `${lines} lines so far`;
+  } catch {}
+}
+$("clear-transcript").onclick = () => api("POST", "/api/transcript/clear").then(renderTranscript);
+
 // sharing
 async function renderShare() {
   const box = $("share"); let info;
@@ -530,6 +560,7 @@ function onKey(e) {
   if (typing(e)) return;  // typing a term must not switch modes
   const key = e.key.toLowerCase();
   if (viewer && !["f", "+", "=", "-"].includes(key)) return;  // viewers only watch
+  if (key === "p") { togglePause(); return; }
   const mode = { "0": "auto", a: "auto", "1": "zh", "2": "ja" }[key];
   if (mode) setMode(mode);
   else if (key === "v") toggleVoice();
@@ -541,6 +572,7 @@ function onKey(e) {
 addEventListener("keydown", onKey);
 for (const b of document.querySelectorAll("[data-mode]")) b.onclick = () => setMode(b.dataset.mode);
 voiceBtn.onclick = toggleVoice;
+pauseBtn.onclick = togglePause;
 floatBtn.onclick = () => toggleFloat().catch(err => console.error(err));
 $("open-settings").onclick = () => openSettings();
 $("close-settings").onclick = closeSettings;

@@ -23,7 +23,7 @@ from typing import Iterator
 
 import numpy as np
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
 from . import settings as st
 from .api import add_settings_routes
@@ -33,6 +33,7 @@ from .pipeline import MODES, PAIR, Interpreter
 from .segmenter import FRAME, SAMPLE_RATE
 from .sharing import COOKIE, JOIN_PAGE, Access, lan_address, new_code
 from .speech import HeldSpeech, Speaker, output_devices, per_language
+from .transcript import Transcript
 
 log = logging.getLogger("echo_subbed")
 STATIC = Path(__file__).parent / "static"
@@ -53,6 +54,7 @@ class Hub:
         self.status = {"type": "status", "state": "loading", "mode": "auto", "detail": "", "channels": {}}
         self.loop: asyncio.AbstractEventLoop | None = None
         self.viewers = 0  # other people's browsers currently watching
+        self.transcript = Transcript()  # the whole session, for download; memory only
 
     def emit(self, event: dict) -> None:
         """Safe to call from the worker thread."""
@@ -60,6 +62,8 @@ class Hub:
             asyncio.run_coroutine_threadsafe(self.broadcast(event), self.loop)
 
     def remember(self, event: dict) -> None:
+        if event["type"] in ("source", "translation"):
+            self.transcript.remember(event)
         if event["type"] == "status":
             self.status = {**self.status, **event}
         elif event["type"] == "source":
@@ -75,7 +79,8 @@ class Hub:
                     break
 
     async def broadcast(self, event: dict) -> None:
-        self.remember(event)
+        if event["type"] != "history":
+            self.remember(event)
         for ws in list(self.clients):
             try:
                 await ws.send_json(event)
@@ -212,6 +217,7 @@ class Engine(threading.Thread):
             self.modes["app"] = cfg.app_lang
             self.labels["app"] = cfg.app or "App"
         self.stop_event = threading.Event()
+        self.paused = False  # True: audio is thrown away, nothing is recognised
         self.speaker = Speaker(cfg.speak, cfg.voices, cfg.voice_rate)
         self.glossary_file = GlossaryFile(cfg.glossary)  # re-read whenever the file is saved
         self.models = {"asr": cfg.asr, "mt": cfg.mt}  # what is loaded now
@@ -222,7 +228,13 @@ class Engine(threading.Thread):
         channels = {ch: {"label": self.labels[ch], "mode": m} for ch, m in self.modes.items()}
         voice = {"available": self.speaker.available, "on": self.speaker.enabled,
                  "devices": self.speaker.devices}
-        return {"type": "status", "mode": self.modes["mic"], "channels": channels, "voice": voice, **extra}
+        return {"type": "status", "mode": self.modes["mic"], "channels": channels, "voice": voice,
+                "paused": self.paused, **extra}
+
+    def set_paused(self, on: bool) -> None:
+        """Stop or resume listening. The engine loop notices on its next block of audio."""
+        self.paused = bool(on)
+        self.hub.emit(self._status(state="paused" if self.paused else "listening"))
 
     def set_voice(self, on: bool) -> None:
         self.speaker.enabled = bool(on)
@@ -357,7 +369,16 @@ class Engine(threading.Thread):
             interpreter.handle(sentence, emit, waited_ms, mode=self.modes[channel], channel=channel, span=span)
 
         hub.emit(self._status(state="listening", detail=""))
+        was_paused = False
         for channel, audio, captured in merged(sources):
+            if self.paused:
+                if not was_paused:  # drop whatever was half-heard; say nothing more
+                    was_paused = True
+                    router = Router(list(sources), echo_gate=gate)
+                    buffers = {ch: np.zeros(0, dtype=np.float32) for ch in sources}
+                    held.clear()
+                continue
+            was_paused = False
             if self._wanted and self._switch_models(interpreter):
                 resumed_at = time.monotonic()
             if captured < resumed_at:
@@ -375,7 +396,7 @@ class Engine(threading.Thread):
                 for sentence, span in zip(sentences, list(router.spans)):
                     handle(channel, sentence, span, (time.monotonic() - captured) * 1000)
                 held.tick(channel, seg.clock_s, seg.speech_start_s)
-                if sentences or router.speaking != was_speaking:
+                if (sentences or router.speaking != was_speaking) and not self.paused:
                     hub.emit({"type": "status", "state": "hearing" if router.speaking else "listening"})
             buffers[channel] = buf
         for channel, sentence, span in router.flush():
@@ -419,6 +440,30 @@ def create_app(hub: Hub, engine=None, access: Access | None = None, share_url: s
     @app.get("/api/share")
     async def share_info() -> dict:
         return {"on": bool(access.code), "url": share_url, "code": access.code, "viewers": hub.viewers}
+
+    def channel_labels() -> dict[str, str]:
+        return {ch: info["label"] for ch, info in (hub.status.get("channels") or {}).items()}
+
+    @app.get("/api/transcript")
+    async def transcript(format: str = "md"):
+        name = "echo-subbed-" + time.strftime("%Y%m%d-%H%M")
+        if format == "csv":
+            body, kind, ext = hub.transcript.as_csv(channel_labels()), "text/csv", "csv"
+        else:
+            body, kind, ext = hub.transcript.as_markdown(channel_labels()), "text/markdown", "md"
+        return Response(body, media_type=f"{kind}; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}.{ext}"'})
+
+    @app.get("/api/transcript/count")
+    async def transcript_count() -> dict:
+        return {"lines": len(hub.transcript.lines)}
+
+    @app.post("/api/transcript/clear")
+    async def transcript_clear() -> dict:
+        hub.transcript.clear()
+        hub.sentences.clear()
+        await hub.broadcast({"type": "history", "sentences": []})
+        return {"ok": True}
 
     @app.get("/")
     async def index(request: Request):
@@ -466,6 +511,8 @@ def create_app(hub: Hub, engine=None, access: Access | None = None, share_url: s
                         await hub.broadcast({"type": "status", "mode": msg["mode"]})
                 elif msg.get("type") == "voice" and engine and hasattr(engine, "set_voice"):
                     engine.set_voice(bool(msg.get("on")))
+                elif msg.get("type") == "pause" and engine and hasattr(engine, "set_paused"):
+                    engine.set_paused(bool(msg.get("on")))
         except WebSocketDisconnect:
             pass
         finally:

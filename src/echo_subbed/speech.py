@@ -150,6 +150,10 @@ class HeldSpeech:
             del self._pending[channel]
             self._say(held[1], held[2])
 
+    def clear(self) -> None:
+        """Forget what is waiting without speaking it (listening was paused)."""
+        self._pending.clear()
+
     def flush(self) -> None:
         for _, text, lang, _ in self._pending.values():
             self._say(text, lang)
