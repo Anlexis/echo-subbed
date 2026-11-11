@@ -34,7 +34,7 @@ with English terms mixed in) and Japanese. Users: me (reads both) and my supervi
    names. Japanese names that sound the same can be written with different
    characters (斉藤 / 斎藤), which read differently in Chinese, so each entry needs
    its spelling per language plus "sounds like" variants that get corrected to it.
-3. Settings UI, with a proper design pass: model picker (larger ASR/MT models when
+3. DONE, awaiting my review: settings UI, with a proper design pass: model picker (larger ASR/MT models when
    disk and memory allow, with size/speed/accuracy shown), voice picker (several
    voices per language), and the terms editor. The main reading surface is the
    floating window on a shared screen; keep it minimal and readable from a distance.

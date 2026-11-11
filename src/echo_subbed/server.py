@@ -25,7 +25,10 @@ import numpy as np
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 
+from . import settings as st
+from .api import add_settings_routes
 from .channels import Router
+from .glossary import GlossaryFile
 from .pipeline import MODES, PAIR, Interpreter
 from .segmenter import FRAME, SAMPLE_RATE
 from .speech import HeldSpeech, Speaker, output_devices, per_language
@@ -208,6 +211,10 @@ class Engine(threading.Thread):
             self.labels["app"] = cfg.app or "App"
         self.stop_event = threading.Event()
         self.speaker = Speaker(cfg.speak, cfg.voices, cfg.voice_rate)
+        self.glossary_file = GlossaryFile(cfg.glossary)  # re-read whenever the file is saved
+        self.models = {"asr": cfg.asr, "mt": cfg.mt}  # what is loaded now
+        self._wanted: dict[str, str] = {}  # model changes asked for from the page
+        self._lock = threading.Lock()
 
     def _status(self, **extra) -> dict:
         channels = {ch: {"label": self.labels[ch], "mode": m} for ch, m in self.modes.items()}
@@ -218,6 +225,60 @@ class Engine(threading.Thread):
     def set_voice(self, on: bool) -> None:
         self.speaker.enabled = bool(on)
         self.hub.emit(self._status())
+
+    def set_speech(self, lang: str, voice: str | None = None, device: str | None = None) -> None:
+        """Change a language's voice or output from the page, and remember it."""
+        if voice is not None:
+            self.speaker.voices[lang] = voice
+            st.save_choice("voices", dict(self.speaker.voices))
+        if device is not None:
+            if device:
+                self.speaker.devices[lang] = device
+            else:
+                self.speaker.devices.pop(lang, None)
+            st.save_choice("speak", dict(self.speaker.devices))
+        self.hub.emit(self._status())
+
+    def request_model(self, kind: str, repo: str) -> None:
+        """Switch model; the engine thread does it between sentences."""
+        with self._lock:
+            self._wanted[kind] = repo
+
+    def _switch_models(self, interpreter: Interpreter) -> bool:
+        """Load any model asked for. Returns True if something was reloaded."""
+        import mlx.core as mx
+
+        from .asr import QwenAsr
+        from .mt import HyMt
+
+        with self._lock:
+            wanted, self._wanted = {k: v for k, v in self._wanted.items() if v != self.models[k]}, {}
+        if not wanted:
+            return False
+        loaders = {"asr": QwenAsr, "mt": HyMt}
+        for kind, repo in wanted.items():
+            previous = self.models[kind]
+            self.hub.emit(self._status(state="loading", detail=f"Loading {repo.split('/')[-1]}…"))
+            setattr(interpreter, kind, None)  # free the old one first: memory is tight
+            mx.clear_cache()
+            try:
+                model = loaders[kind](repo)
+                self.models[kind] = repo
+                st.save_choice(kind, repo)
+                log.info("%s model: %s (loaded in %.1f s)", kind, repo, model.load_s)
+            except Exception:
+                log.exception("could not load %s; going back to %s", repo, previous)
+                model = loaders[kind](previous)
+            setattr(interpreter, kind, model)
+        self._warm_up(interpreter)
+        self.hub.emit(self._status(state="listening", detail=""))
+        return True
+
+    @staticmethod
+    def _warm_up(interpreter: Interpreter) -> None:
+        """So the first real sentence is not slow."""
+        interpreter.asr.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32), lang="zh")
+        interpreter.mt.translate("你好", "zh", "ja")
 
     def set_mode(self, mode: str, channel: str = "mic") -> None:
         if mode in MODES and channel in self.modes:
@@ -238,25 +299,21 @@ class Engine(threading.Thread):
 
     def _load(self) -> tuple[dict, Interpreter]:
         from .asr import QwenAsr
-        from .glossary import GlossaryFile
         from .mt import HyMt
         from .segmenter import SileroVad
 
         cfg = self.cfg
         self.hub.emit(self._status(state="loading", detail="Loading models…"))
         vads = {ch: SileroVad() for ch in self.modes}  # each channel keeps its own VAD state
-        asr = QwenAsr(cfg.asr)
-        mt = HyMt(cfg.mt)
-        glossary = GlossaryFile(cfg.glossary)  # re-read whenever the file is saved
-        # Warm up so the first real sentence is not slow.
-        asr.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32), lang="zh")
-        mt.translate("你好", "zh", "ja")
+        interpreter = Interpreter(QwenAsr(self.models["asr"]), HyMt(self.models["mt"]), self.glossary_file,
+                                  timing_log=cfg.timing_log, merge_gap_s=cfg.merge_gap_s)
+        self._warm_up(interpreter)
         if cfg.timing_log:
             cfg.timing_log.parent.mkdir(parents=True, exist_ok=True)
-        log.info("models ready (%d glossary terms)", len(glossary.current().terms))
-        if glossary.error:
-            log.warning("glossary not loaded: %s", glossary.error)
-        return vads, Interpreter(asr, mt, glossary, timing_log=cfg.timing_log, merge_gap_s=cfg.merge_gap_s)
+        log.info("models ready (%d glossary terms)", len(self.glossary_file.current().terms))
+        if self.glossary_file.error:
+            log.warning("glossary not loaded: %s", self.glossary_file.error)
+        return vads, interpreter
 
     def _sources(self) -> dict[str, Iterator[Block]]:
         cfg, stop = self.cfg, self.stop_event
@@ -280,10 +337,10 @@ class Engine(threading.Thread):
         buffers = {ch: np.zeros(0, dtype=np.float32) for ch in sources}
 
         speaker = self.speaker
+        speaker.start()  # idle until a language has an output
         if speaker.available:
-            speaker.start()
             log.info("voice: %s", ", ".join(f"{lang} -> {dev}" for lang, dev in speaker.devices.items()))
-        mute_mic = self.cfg.half_duplex and speaker.available
+        resumed_at = 0.0  # audio captured before this is stale (it arrived during a model switch)
 
         # Voice waits until a line can no longer be extended; text does not.
         held = HeldSpeech(speaker.say, self.cfg.merge_gap_s)
@@ -291,7 +348,7 @@ class Engine(threading.Thread):
         def handle(channel: str, sentence: np.ndarray, span: tuple[float, float], waited_ms: float = 0.0) -> None:
             def emit(event: dict) -> None:
                 hub.emit(event)
-                if event["type"] == "translation" and speaker.available:
+                if event["type"] == "translation":
                     held.update(channel, event["id"], event["text"], event["lang"], span[1])
 
             hub.emit({"type": "status", "state": "translating"})
@@ -299,6 +356,11 @@ class Engine(threading.Thread):
 
         hub.emit(self._status(state="listening", detail=""))
         for channel, audio, captured in merged(sources):
+            if self._wanted and self._switch_models(interpreter):
+                resumed_at = time.monotonic()
+            if captured < resumed_at:
+                continue
+            mute_mic = self.cfg.half_duplex and speaker.available
             buf = np.concatenate([buffers[channel], audio])
             seg = router.segs[channel]
             while len(buf) >= FRAME:
@@ -336,10 +398,13 @@ def create_app(hub: Hub, engine=None) -> FastAPI:
             engine.stop_event.set()
 
     app = FastAPI(lifespan=lifespan)
+    if engine is not None and hasattr(engine, "glossary_file"):
+        add_settings_routes(app, engine)
 
     @app.get("/")
     async def index():
-        return FileResponse(STATIC / "index.html")
+        # no-cache: after an update the browser must not show the old page
+        return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket):
@@ -394,8 +459,8 @@ def main() -> None:
                          "which is re-translated in place (default 2.0; 0 = never join)")
     ap.add_argument("--file", help="play this audio file instead of the microphone")
     ap.add_argument("--app-file", help="play this audio file as the app channel (testing)")
-    ap.add_argument("--asr", default=Config.asr)
-    ap.add_argument("--mt", default=Config.mt)
+    ap.add_argument("--asr", help="speech recognition model (default: the one chosen in settings)")
+    ap.add_argument("--mt", help="translation model (default: the one chosen in settings)")
     ap.add_argument("--glossary", type=Path, default=Config.glossary)
     ap.add_argument("--download", action="store_true",
                     help="allow fetching missing models from Hugging Face (otherwise fully offline)")
@@ -419,12 +484,19 @@ def main() -> None:
         return
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     device = int(args.device) if args.device and args.device.isdigit() else args.device
+    saved = st.load_saved()
+    models = {}
+    for kind, flag in (("asr", args.asr), ("mt", args.mt)):
+        models[kind] = flag or saved.get(kind) or st.DEFAULTS[kind]
+        if not flag and not args.download and not st.is_downloaded(models[kind]):
+            models[kind] = st.DEFAULTS[kind]  # the saved choice was deleted from disk
+    speak = per_language(args.speak, PAIR) if args.speak else {k: v for k, v in (saved.get("speak") or {}).items() if k in PAIR}
+    voices = {**{k: v for k, v in (saved.get("voices") or {}).items() if k in PAIR}, **per_language(args.voice, PAIR)}
     hub = Hub()
     engine = Engine(hub, Config(
-        asr=args.asr, mt=args.mt, glossary=args.glossary, device=device, file=args.file,
+        asr=models["asr"], mt=models["mt"], glossary=args.glossary, device=device, file=args.file,
         app=args.app, app_file=args.app_file, mic_lang=args.mic_lang, app_lang=args.app_lang,
-        echo_gate=not args.no_echo_gate, speak=per_language(args.speak, PAIR),
-        voices=per_language(args.voice, PAIR), voice_rate=args.voice_rate,
+        echo_gate=not args.no_echo_gate, speak=speak, voices=voices, voice_rate=args.voice_rate,
         half_duplex=not args.full_duplex, merge_gap_s=max(0.0, args.merge_gap)))
     print(f"\n  Subtitles: http://127.0.0.1:{args.port}\n")
     uvicorn.run(create_app(hub, engine), host="127.0.0.1", port=args.port, log_level="warning")

@@ -2,7 +2,7 @@ import numpy as np
 
 from echo_subbed.asr import AsrResult
 from echo_subbed.mt import MtResult
-from echo_subbed.pipeline import Interpreter, join_pieces
+from echo_subbed.pipeline import Interpreter, is_prompt_echo, is_unsure_blip, join_pieces
 from echo_subbed.server import Hub
 from echo_subbed.speech import HeldSpeech
 
@@ -138,3 +138,39 @@ def test_terms_are_corrected_in_the_source_and_the_translation():
     src, dst = run(interp, (0.0, 2.0))
     assert src["text"] == "明日、斉藤さんと渡辺さんが来ます。"  # the listed Saito; Watanabe untouched in Japanese
     assert dst["text"] == "明天，齊藤先生和渡邊先生會來。"  # listed spelling; 渡辺 -> 渡邊 automatically
+
+
+def test_terms_list_read_back_on_noise_is_recognised_as_an_echo():
+    hot = ["Agentic Star", "齊藤", "斉藤", "林志明", "林さん"]
+    assert is_prompt_echo("Agentic Star, 齊藤, 斉藤, 林志明, 林さん。", hot)
+    assert is_prompt_echo("齐藤，林志明，林さん。", hot)  # partial, and in Simplified
+    assert is_prompt_echo("agentic star、齊藤", hot)
+    assert not is_prompt_echo("齊藤先生明天會來。", hot)
+    assert not is_prompt_echo("Agentic Star 的規格，齊藤", hot)
+    assert not is_prompt_echo("Agentic Star。", hot)  # one term alone could be a real answer...
+    assert is_prompt_echo("Agentic Star。", ["Agentic Star"])  # ...unless it is the whole list
+    assert not is_prompt_echo("Agentic Star, 齊藤", None) and not is_prompt_echo("。", hot)
+
+
+def test_unsure_blip():
+    assert is_unsure_blip("你。", "zh", 0.69) and is_unsure_blip("其實，", "zh", 0.35)
+    assert not is_unsure_blip("是。", "zh", 0.93)  # a clear, confident "yes" is kept
+    assert not is_unsure_blip("我們下週要開會。", "zh", 0.5)  # long enough to be speech
+    assert not is_unsure_blip("你。", "zh", None)
+
+
+def test_echo_and_blips_never_reach_the_screen():
+    from echo_subbed.glossary import Glossary, Term
+
+    class NoisyAsr:
+        def __init__(self):
+            self.out = [("Agentic Star, 齊藤。", 0.99), ("你。", 0.6), ("好的。", 0.95)]
+
+        def transcribe(self, audio, *, lang=None, pair=None, hotwords=None):
+            text, certainty = self.out.pop(0)
+            return AsrResult(text, "zh", ms=400.0, certainty=certainty)
+
+    g = Glossary([Term("Agentic Star", "Agentic Star", "Agentic Star"), Term("齊藤", "齊藤", "斉藤")])
+    interp = Interpreter(NoisyAsr(), EchoMt(), g)
+    events = run(interp, (0, 1), (5, 6), (10, 11))
+    assert [e["text"] for e in events if e["type"] == "source"] == ["好的。"]

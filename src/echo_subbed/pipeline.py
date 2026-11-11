@@ -8,6 +8,7 @@ same language, is joined to it: the line is re-translated and replaced in place.
 from __future__ import annotations
 
 import json
+import re
 import logging
 import time
 from dataclasses import dataclass
@@ -17,7 +18,7 @@ from typing import Callable
 import numpy as np
 
 from .glossary import Glossary, GlossaryFile
-from .textnorm import jp_to_traditional, number_spans, to_traditional, tokens
+from .textnorm import jp_to_traditional, number_spans, to_simplified, to_traditional, tokens
 
 log = logging.getLogger("echo_subbed")
 
@@ -28,11 +29,36 @@ SAMPLE_RATE = 16000
 # What the recogniser writes when it hears a cough or room noise.
 FILLERS = {"嗯", "啊", "哦", "呃", "唔", "欸", "あ", "え", "ん", "うん", "ええ"}
 COMMA = {"zh": "，", "ja": "、"}
+# Measured on 80 clips: real speech scored 0.73 or more even when cut to 1 s, while
+# noise transcribed as a stray character ("你。", "是。") mostly scored below that.
+BLIP_CERTAINTY = 0.72
 
 
 def is_noise(text: str, lang: str) -> bool:
     toks = tokens(text, lang)
     return not toks or "".join(toks) in FILLERS
+
+
+def is_prompt_echo(text: str, hotwords: list[str] | None) -> bool:
+    """True when the "transcript" is just the terms list read back.
+
+    Given a terms list and a sound that is not speech (room noise, a click,
+    silence), the recogniser writes out the list itself. Real speech does not
+    come back as nothing but listed terms separated by commas.
+    """
+    if not hotwords:
+        return False
+    fold = lambda t: to_simplified(t).lower().strip()
+    known = {fold(h) for h in hotwords}
+    pieces = [fold(p) for p in re.split(r"[,，、。.!?！？\n]+", text) if p.strip()]
+    if not pieces or any(p not in known for p in pieces):
+        return False
+    return len(pieces) >= 2 or len(known) == 1
+
+
+def is_unsure_blip(text: str, lang: str, certainty: float | None) -> bool:
+    """A one- or two-character "word" the recogniser was not sure of: noise, not a reply."""
+    return certainty is not None and certainty < BLIP_CERTAINTY and len(tokens(text, lang)) <= 2
 
 
 def join_pieces(first: str, second: str, lang: str) -> str:
@@ -94,12 +120,15 @@ class Interpreter:
         """
         mode = mode or self.mode  # read once: a key press mid-sentence applies to the next one
         glossary = self.glossary
+        hotwords = (glossary.hotwords() if mode == "auto" else glossary.hotwords(mode)) or None
         if mode == "auto":
-            res = self.asr.transcribe(audio, pair=PAIR, hotwords=glossary.hotwords() or None)
+            res = self.asr.transcribe(audio, pair=PAIR, hotwords=hotwords)
         else:
-            res = self.asr.transcribe(audio, lang=mode, hotwords=glossary.hotwords(mode) or None)
+            res = self.asr.transcribe(audio, lang=mode, hotwords=hotwords)
         lang = res.lang if res.lang in PAIR else PAIR[0]
-        if is_noise(res.text, lang):
+        certainty = getattr(res, "certainty", None)
+        if is_noise(res.text, lang) or is_prompt_echo(res.text, hotwords) or is_unsure_blip(res.text, lang, certainty):
+            log.info("dropped as noise (%s): %r", channel, res.text[:60])
             return
         text = to_traditional(res.text) if lang == "zh" else res.text
         text = glossary.correct(text, lang)  # e.g. whichever さいとう it wrote -> the listed spelling

@@ -76,8 +76,8 @@ class Speaker(threading.Thread):
         self._queue.put((text, lang))
         return True
 
-    def speak_now(self, text: str, lang: str) -> None:
-        cmd = say_command(text, self.voices[lang], self.devices[lang], self.rate)
+    def speak_now(self, text: str, lang: str, voice: str | None = None, device: str | None = None) -> None:
+        cmd = say_command(text, voice or self.voices[lang], device or self.devices[lang], self.rate)
         start = self._clock()
         with self._lock:
             self._speaking_since = start
@@ -93,7 +93,7 @@ class Speaker(threading.Thread):
     def run(self) -> None:
         while True:
             text, lang = self._queue.get()
-            if self.enabled:
+            if self.enabled and lang in self.devices:  # the output may have been switched off meanwhile
                 self.speak_now(text, lang)
 
     def active_at(self, t: float) -> bool:

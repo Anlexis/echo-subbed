@@ -24,6 +24,7 @@ class AsrResult:
     lang: str | None  # "zh" / "ja", or the model's own name for anything else
     ms: float
     confidence: float | None = None  # pair mode only: probability of the pick
+    certainty: float | None = None  # 0-1: how sure the model was of the words (low = likely noise)
 
 
 def lang_code(name: str | None) -> str | None:
@@ -118,21 +119,24 @@ class QwenAsr:
     ) -> AsrResult:
         t0 = time.perf_counter()
         constraint = _PairConstraint(self._tok, pair) if pair and not lang else None
-        tokens = [
-            int(tok)
-            for tok, _ in self.model.stream_generate(
-                audio,
-                max_tokens=max_tokens,
-                language=LANG_NAMES[lang] if lang else None,
-                logits_processors=[constraint] if constraint else None,
-                system_prompt=", ".join(hotwords) if hotwords else None,
-            )
-        ]
+        tokens, logps = [], []
+        for tok, logprobs in self.model.stream_generate(
+            audio,
+            max_tokens=max_tokens,
+            language=LANG_NAMES[lang] if lang else None,
+            logits_processors=[constraint] if constraint else None,
+            system_prompt=", ".join(hotwords) if hotwords else None,
+        ):
+            tokens.append(int(tok))
+            logps.append(float(logprobs[int(tok)]))
         raw = self._tok.decode(tokens)
         detected, text = (lang, raw.strip()) if lang else parse_output(raw)
+        words = logps if lang else logps[3:]  # skip the 'language X<asr_text>' preamble
+        certainty = float(np.exp(np.mean(words))) if words else None
         return AsrResult(
             text=text,
             lang=detected,
             ms=(time.perf_counter() - t0) * 1000,
             confidence=constraint.confidence if constraint else None,
+            certainty=certainty,
         )

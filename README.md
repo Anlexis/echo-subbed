@@ -26,6 +26,17 @@ In the page: **0** auto-detect the speaker's language, **1** lock to Chinese
 - Per-sentence timings print in the terminal and append to `logs/timings.jsonl`.
   "total" counts from the moment the sentence closed to the translation.
 
+## Settings
+
+Press **S** in the page (or the Settings button). Choices are remembered in
+`settings.json`; command-line flags still win when given.
+
+- **Terms & names:** add, edit and remove entries; saved as you type.
+- **Voice:** per language, pick the output and the voice, and preview it.
+- **Models:** switch between downloaded models, or download a larger one. The
+  list shows download size, memory needed, and measured accuracy where available.
+- **Display:** subtitle text size.
+
 ## Terms and names
 
 `glossary.yaml` lists the product names and people's names the tool must get
@@ -43,6 +54,8 @@ terms:
 - Recognition is nudged toward the listed spelling, anything on the `sounds_like`
   list is corrected to it, and translation is told how to render it.
 - Katakana near-misses of a listed reading are corrected too (エージェンティックスパー).
+- With a terms list, a non-speech sound makes the recogniser read the list back;
+  those lines, and unsure one-character blips, are dropped as noise.
 - Japanese-form characters in Chinese subtitles are converted automatically
   (渡辺 → 渡邊), so a name only needs an entry when it has look-alikes, like 斉藤 / 斎藤.
 

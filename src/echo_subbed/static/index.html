@@ -6,10 +6,10 @@
 <title>Echo-subbed</title>
 <style>
   :root {
-    --bg: #0e1116; --panel: #161b22; --line: #262d38;
-    --text: #f2f4f7; --muted: #8b95a5; --accent: #ffd166;
+    --bg: #0e1116; --panel: #161b22; --raised: #1d2430; --line: #2a3240;
+    --text: #f2f4f7; --muted: #94a0b2; --accent: #ffd166; --accent-ink: #1a1400;
     --zh: #6cb6ff; --ja: #f78fb3; --ok: #3fb950; --warn: #d29922; --err: #f85149;
-    --size: 30px;
+    --size: 30px; --radius: 8px;
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
@@ -18,22 +18,33 @@
     font-family: "Hiragino Sans", "PingFang TC", "Noto Sans CJK JP", system-ui, sans-serif;
     display: flex; flex-direction: column;
   }
+  button, input, select { font: inherit; color: inherit; }
+  button {
+    font-size: 14px; color: var(--muted); background: transparent; white-space: nowrap;
+    border: 1px solid var(--line); border-radius: var(--radius); padding: 7px 12px; cursor: pointer;
+  }
+  button:hover:not(:disabled) { color: var(--text); border-color: var(--muted); }
+  button:disabled { opacity: .45; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button[aria-pressed="true"], button.primary {
+    color: var(--accent-ink); background: var(--accent); border-color: var(--accent); font-weight: 600;
+  }
+  kbd {
+    font: 600 11px ui-monospace, monospace; padding: 1px 5px; margin-right: 6px;
+    border: 1px solid currentColor; border-radius: 4px; opacity: .75;
+  }
+
+  /* ---- top bar ---- */
   header {
-    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap;
     padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line);
   }
-  .modes { display: flex; gap: 6px; flex-wrap: wrap; }
-  button {
-    font: inherit; font-size: 15px; color: var(--muted); background: transparent;
-    border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer;
-  }
-  button:hover { color: var(--text); border-color: var(--muted); }
-  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  button[aria-pressed="true"] { color: var(--bg); background: var(--accent); border-color: var(--accent); font-weight: 600; }
-  kbd {
-    font: 600 12px ui-monospace, monospace; padding: 1px 6px; margin-right: 6px;
-    border: 1px solid currentColor; border-radius: 4px; opacity: .8;
-  }
+  .group { display: flex; gap: 6px; flex-wrap: wrap; }
+  .segmented { gap: 0; }
+  .segmented button { border-radius: 0; margin-left: -1px; }
+  .segmented button:first-child { border-radius: var(--radius) 0 0 var(--radius); margin-left: 0; }
+  .segmented button:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
+  .segmented button[aria-pressed="true"] { position: relative; z-index: 1; }
   .status { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
   .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
   .dot.listening { background: var(--ok); }
@@ -42,10 +53,11 @@
   .dot.loading { background: var(--warn); animation: pulse 1.2s infinite; }
   .dot.error, .dot.offline { background: var(--err); }
   @keyframes pulse { 50% { opacity: .35; transform: scale(1.5); } }
-  @media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } }
+  @media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } * { transition: none !important; } }
 
+  /* ---- subtitles ---- */
   main { flex: 1; overflow-y: auto; padding: 12px 16px 40vh; scroll-behavior: smooth; }
-  .empty { color: var(--muted); text-align: center; margin-top: 18vh; font-size: 18px; line-height: 1.9; }
+  .empty, .away { color: var(--muted); text-align: center; margin-top: 18vh; font-size: 18px; line-height: 1.9; }
   .row {
     display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 20px;
     padding: 14px 0; border-bottom: 1px solid var(--line); opacity: .75; transition: opacity .3s;
@@ -61,62 +73,168 @@
   }
   .tag.zh { background: var(--zh); } .tag.ja { background: var(--ja); }
   .who { font-size: 12px; margin-right: 8px; vertical-align: .3em; letter-spacing: .03em; text-transform: uppercase; }
-  .away { color: var(--muted); text-align: center; margin-top: 18vh; font-size: 18px; }
-  /* Inside the floating window: translations only, tight spacing. */
-  body.floating { --size: 26px; }
-  body.floating main { padding: 6px 14px 12px; }
-  body.floating .row { grid-template-columns: 1fr; gap: 2px; padding: 8px 0; }
-  body.floating .src { font-size: calc(var(--size) * .5); }
-  body.floating .ms, body.floating .empty { display: none; }
   .num { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
   .ms { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); opacity: .7; }
   @media (max-width: 720px) { .row { grid-template-columns: 1fr; gap: 6px; } :root { --size: 24px; } }
+
+  /* Inside the floating window: built to be read from across a room. */
+  body.floating { --size: 34px; }
+  body.floating main { padding: 6px 18px 14px; }
+  body.floating .row { grid-template-columns: 1fr; gap: 2px; padding: 8px 0; }
+  body.floating .src { font-size: calc(var(--size) * .45); }
+  body.floating .ms, body.floating .empty { display: none; }
+
+  /* ---- settings panel ---- */
+  .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .5); z-index: 10; }
+  aside {
+    position: fixed; top: 0; right: 0; bottom: 0; width: min(680px, 100vw); z-index: 11;
+    background: var(--panel); border-left: 1px solid var(--line);
+    display: flex; flex-direction: column; box-shadow: -12px 0 40px rgba(0, 0, 0, .45);
+  }
+  aside[hidden], .scrim[hidden] { display: none; }
+  .panel-head { display: flex; align-items: center; gap: 12px; padding: 14px 20px 0; }
+  .panel-head h2 { margin: 0; font-size: 18px; font-weight: 600; flex: 1; }
+  .tabs { display: flex; gap: 4px; padding: 12px 20px 0; border-bottom: 1px solid var(--line); }
+  .tabs button {
+    border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 12px; font-size: 15px;
+  }
+  .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+  .tabpanel { flex: 1; overflow-y: auto; padding: 18px 20px 28px; }
+  .tabpanel[hidden] { display: none; }
+  .lead { color: var(--muted); font-size: 14px; line-height: 1.6; margin: 0 0 16px; }
+  h3 { font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 22px 0 10px; }
+  h3:first-child { margin-top: 0; }
+  label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
+  input[type="text"], select {
+    width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font-size: 15px;
+  }
+  input::placeholder { color: #5c6778; }
+  .card { background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 10px; }
+  .hint { font-size: 13px; color: var(--muted); line-height: 1.55; margin: 6px 0 0; }
+  .note-err { color: var(--err); } .note-ok { color: var(--ok); }
+  .bar { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+  .bar .grow { flex: 1; font-size: 13px; color: var(--muted); }
+
+  /* terms */
+  .term { display: grid; grid-template-columns: 1.1fr 1fr 1fr; gap: 10px 8px; }
+  .term .last { grid-column: 1 / -1; display: flex; gap: 8px; align-items: end; }
+  .term .last > div { flex: 1; }
+  .term .remove { padding: 8px 12px; }
+  @media (max-width: 560px) { .term { grid-template-columns: 1fr 1fr; } }
+
+  /* voice */
+  .switch { display: flex; align-items: center; gap: 12px; }
+  .switch input { width: 18px; height: 18px; accent-color: var(--accent); }
+  .switch span { font-size: 15px; color: var(--text); }
+  .voice-grid { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: end; }
+  .card h4 { margin: 0 0 2px; font-size: 15px; font-weight: 600; }
+  .card h4 .tag { vertical-align: .1em; }
+  .card .sub { font-size: 13px; color: var(--muted); margin: 0 0 12px; }
+  @media (max-width: 560px) { .voice-grid { grid-template-columns: 1fr; } }
+
+  /* models */
+  .model { display: grid; grid-template-columns: 1fr auto; gap: 6px 14px; align-items: center; }
+  .model.current { border-color: var(--accent); }
+  .model .name { font-size: 15px; font-weight: 600; }
+  .model .meta { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .model .note { grid-column: 1 / 3; font-size: 13px; color: var(--muted); line-height: 1.5; }
+  .badge { font-size: 12px; font-weight: 700; color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; padding: 4px 10px; }
+  .progress { grid-column: 1 / 3; height: 6px; background: var(--bg); border-radius: 3px; overflow: hidden; }
+  .progress i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
+  .actions { display: flex; gap: 6px; align-items: center; }
 </style>
 </head>
 <body>
 <header>
-  <div class="modes" role="group" aria-label="Microphone speaker language">
+  <div class="group segmented" role="group" aria-label="Who is speaking into the microphone">
     <button data-mode="auto" aria-pressed="true"><kbd>0</kbd>自動 Auto</button>
     <button data-mode="zh"><kbd>1</kbd>中文 → 日本語</button>
     <button data-mode="ja"><kbd>2</kbd>日本語 → 中文</button>
   </div>
-  <div class="modes" role="group" aria-label="Text size">
-    <button id="smaller" aria-label="Smaller text"><kbd>-</kbd>A</button>
-    <button id="bigger" aria-label="Bigger text"><kbd>+</kbd>A</button>
-  </div>
-  <button id="float" hidden><kbd>F</kbd>Float</button>
-  <button id="voice" hidden aria-pressed="false"><kbd>V</kbd>音声 Voice</button>
   <div class="status" aria-live="polite"><span class="dot loading" id="dot"></span><span id="state">Connecting…</span></div>
+  <div class="group">
+    <button id="voice" hidden aria-pressed="false"><kbd>V</kbd>Voice</button>
+    <button id="float" hidden aria-pressed="false"><kbd>F</kbd>Float</button>
+    <button id="open-settings" aria-haspopup="dialog"><kbd>S</kbd>Settings</button>
+  </div>
 </header>
 <p class="away" id="away" hidden>字幕はフローティングウィンドウに表示中です。<br>字幕正顯示在浮動視窗中。</p>
 <main id="list"><p class="empty" id="empty">話すと、ここに字幕が出ます。<br>開始說話後，字幕會顯示在這裡。</p></main>
 
+<div class="scrim" id="scrim" hidden></div>
+<aside id="settings" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
+  <div class="panel-head">
+    <h2 id="settings-title">Settings</h2>
+    <button id="close-settings" aria-label="Close settings"><kbd>Esc</kbd>Close</button>
+  </div>
+  <div class="tabs" role="tablist">
+    <button role="tab" id="tab-terms" aria-controls="panel-terms" aria-selected="true">Terms &amp; names</button>
+    <button role="tab" id="tab-voice" aria-controls="panel-voice" aria-selected="false">Voice</button>
+    <button role="tab" id="tab-models" aria-controls="panel-models" aria-selected="false">Models</button>
+    <button role="tab" id="tab-display" aria-controls="panel-display" aria-selected="false">Display</button>
+  </div>
+
+  <section class="tabpanel" id="panel-terms" role="tabpanel" aria-labelledby="tab-terms">
+    <p class="lead">Product names and people's names the tool must get right. A change applies from the next sentence.</p>
+    <div class="bar">
+      <button class="primary" id="add-term">+ Add a term</button>
+      <span class="grow" id="terms-state" aria-live="polite"></span>
+    </div>
+    <div id="terms"></div>
+    <p class="hint">Japanese names that sound alike can use different characters (斉藤 / 斎藤), and those read differently in Chinese. Give the right spelling for each language, and list the look-alikes under “Gets mistaken for”.</p>
+  </section>
+
+  <section class="tabpanel" id="panel-voice" role="tabpanel" aria-labelledby="tab-voice" hidden>
+    <p class="lead">Speak translations aloud. Each language can go to its own output, for example Japanese to earphones and Chinese into a meeting.</p>
+    <label class="switch card"><input type="checkbox" id="voice-on"><span>Speak translations aloud</span></label>
+    <div id="voices"></div>
+    <p class="hint" id="voice-hint"></p>
+  </section>
+
+  <section class="tabpanel" id="panel-models" role="tabpanel" aria-labelledby="tab-models" hidden>
+    <p class="lead">Larger models make fewer mistakes but are slower and need more memory. Downloading is the only time this app goes online.</p>
+    <div id="models"></div>
+    <p class="hint" id="machine"></p>
+  </section>
+
+  <section class="tabpanel" id="panel-display" role="tabpanel" aria-labelledby="tab-display" hidden>
+    <p class="lead">Subtitle size on this page. The floating window has its own, larger size.</p>
+    <div class="card bar" style="margin:0">
+      <span class="grow">Text size: <strong id="size-now"></strong></span>
+      <button id="smaller" aria-label="Smaller text"><kbd>-</kbd>Smaller</button>
+      <button id="bigger" aria-label="Bigger text"><kbd>+</kbd>Bigger</button>
+    </div>
+  </section>
+</aside>
+
 <script>
-const list = document.getElementById("list"), dot = document.getElementById("dot"), stateEl = document.getElementById("state");
+const $ = id => document.getElementById(id);
+const list = $("list"), dot = $("dot"), stateEl = $("state");
+const voiceBtn = $("voice"), floatBtn = $("float"), away = $("away");
 const LABEL = {
   loading: "Loading models…", listening: "Listening", hearing: "Hearing speech",
   translating: "Translating", stopped: "Stopped", error: "Error", offline: "Disconnected, retrying…",
 };
 const TAG = { zh: "中", ja: "日" };
-const voiceBtn = document.getElementById("voice");
 let ws, status = {};
 
-function fill(el, parts) {
-  el.textContent = "";
-  for (const [text, isNumber] of parts) {
-    if (isNumber) { const s = document.createElement("span"); s.className = "num"; s.textContent = text; el.append(s); }
-    else el.append(text);
-  }
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+// ---- subtitles ----
+function fill(node, parts) {
+  node.textContent = "";
+  for (const [text, isNumber] of parts) node.append(isNumber ? el("span", { className: "num", textContent: text }) : text);
 }
 function sourceContent(src, e) {
   src.textContent = ""; src.lang = e.lang;
-  const tag = document.createElement("span"); tag.className = "tag " + e.lang; tag.textContent = TAG[e.lang];
-  src.append(tag);
+  src.append(el("span", { className: "tag " + e.lang, textContent: TAG[e.lang] }));
   const channels = status.channels || {};
-  if (Object.keys(channels).length > 1 && channels[e.channel]) {
-    const who = document.createElement("span"); who.className = "who"; who.textContent = channels[e.channel].label; src.append(who);
-  }
-  const txt = document.createElement("span"); fill(txt, e.parts); src.append(txt);
+  if (Object.keys(channels).length > 1 && channels[e.channel]) src.append(el("span", { className: "who", textContent: channels[e.channel].label }));
+  const txt = el("span"); fill(txt, e.parts); src.append(txt);
 }
 function addSource(e) {
   list.querySelector("#empty")?.remove();
@@ -125,10 +243,9 @@ function addSource(e) {
     sourceContent(row.querySelector(".src"), e);
     row.querySelector(".dst").classList.add("stale");
   } else {
-    row = document.createElement("div"); row.className = "row"; row.id = "s" + e.id;
-    const src = document.createElement("div"); src.className = "src"; sourceContent(src, e);
-    const dst = document.createElement("div"); dst.className = "dst pending"; dst.textContent = "…";
-    row.append(src, dst); list.append(row);
+    const src = el("div", { className: "src" }); sourceContent(src, e);
+    row = el("div", { className: "row", id: "s" + e.id }, src, el("div", { className: "dst pending", textContent: "…" }));
+    list.append(row);
     while (list.children.length > 200) list.firstElementChild.remove();
   }
   row.scrollIntoView({ block: "end" });
@@ -137,14 +254,14 @@ function addTranslation(e) {
   const row = list.querySelector("#s" + e.id); if (!row) return;
   const dst = row.querySelector(".dst"); dst.className = "dst"; dst.lang = e.lang; fill(dst, e.parts);
   row.querySelector(".ms")?.remove();
-  const ms = document.createElement("span"); ms.className = "ms"; ms.textContent = (e.total_ms / 1000).toFixed(1) + " s";
-  row.querySelector(".src").append(ms);
+  row.querySelector(".src").append(el("span", { className: "ms", textContent: (e.total_ms / 1000).toFixed(1) + " s" }));
   row.scrollIntoView({ block: "end" });
 }
 function showStatus() {
   const s = status.state || "loading";
   dot.className = "dot " + s;
-  stateEl.textContent = (LABEL[s] || s) + (s === "error" && status.detail ? ": " + status.detail : "");
+  const detail = (s === "error" || s === "loading") && status.detail ? status.detail : "";
+  stateEl.textContent = s === "loading" && detail ? detail : (LABEL[s] || s) + (detail ? ": " + detail : "");
   for (const b of document.querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", String(b.dataset.mode === status.mode));
   const voice = status.voice || {};
   voiceBtn.hidden = !voice.available;
@@ -152,7 +269,11 @@ function showStatus() {
   voiceBtn.title = Object.entries(voice.devices || {}).map(([lang, dev]) => `${TAG[lang]} → ${dev}`).join("\n");
 }
 function onEvent(e) {
-  if (e.type === "status") { Object.assign(status, e); showStatus(); }
+  if (e.type === "status") {
+    const wasLoading = status.state === "loading";
+    Object.assign(status, e); showStatus();
+    if (!settingsEl.hidden && (wasLoading !== (status.state === "loading") || "voice" in e)) loadSettings();
+  }
   else if (e.type === "source") addSource(e);
   else if (e.type === "translation") addTranslation(e);
   else if (e.type === "history") {
@@ -165,51 +286,231 @@ function connect() {
   ws.onmessage = m => onEvent(JSON.parse(m.data));
   ws.onclose = () => { status.state = "offline"; showStatus(); setTimeout(connect, 1000); };
 }
-function toggleVoice() {
-  if (!voiceBtn.hidden && ws?.readyState === 1) ws.send(JSON.stringify({ type: "voice", on: !(status.voice && status.voice.on) }));
-}
-voiceBtn.onclick = toggleVoice;
-function setMode(mode) { if (ws?.readyState === 1) ws.send(JSON.stringify({ type: "mode", mode })); }
+function send(message) { if (ws?.readyState === 1) ws.send(JSON.stringify(message)); }
+function setMode(mode) { send({ type: "mode", mode }); }
+function toggleVoice() { if (!voiceBtn.hidden) send({ type: "voice", on: !(status.voice && status.voice.on) }); }
+
+// ---- text size ----
+function currentSize() { return parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--size")); }
 function resize(step) {
-  const root = document.documentElement, now = parseFloat(getComputedStyle(root).getPropertyValue("--size"));
-  const next = Math.min(72, Math.max(18, now + step));
-  root.style.setProperty("--size", next + "px");
+  const next = Math.min(72, Math.max(18, currentSize() + step));
+  document.documentElement.style.setProperty("--size", next + "px");
+  $("size-now").textContent = next + " px";
   try { localStorage.setItem("size", next); } catch {}
 }
-// Floating always-on-top window (Chrome/Edge Document Picture-in-Picture).
-const floatBtn = document.getElementById("float"), away = document.getElementById("away");
+
+// ---- floating always-on-top window (Chrome/Edge Document Picture-in-Picture) ----
 let pip = null;
 if ("documentPictureInPicture" in window) floatBtn.hidden = false;
 async function toggleFloat() {
   if (pip) { pip.close(); return; }
-  pip = await documentPictureInPicture.requestWindow({ width: 760, height: 240 });
+  pip = await documentPictureInPicture.requestWindow({ width: 900, height: 280 });
   for (const style of document.querySelectorAll("style")) pip.document.head.append(style.cloneNode(true));
   pip.document.body.className = "floating";
-  pip.document.documentElement.style.setProperty("--size", "26px");
+  pip.document.documentElement.style.removeProperty("--size");
   pip.document.body.append(list);
   away.hidden = false; floatBtn.setAttribute("aria-pressed", "true");
   list.lastElementChild?.scrollIntoView({ block: "end" });
   pip.addEventListener("keydown", onKey);
   pip.addEventListener("pagehide", () => {
-    document.body.append(list); away.hidden = true; floatBtn.setAttribute("aria-pressed", "false"); pip = null;
+    document.body.insertBefore(list, $("scrim")); away.hidden = true; floatBtn.setAttribute("aria-pressed", "false"); pip = null;
     list.lastElementChild?.scrollIntoView({ block: "end" });
   });
 }
-floatBtn.onclick = () => toggleFloat().catch(err => console.error(err));
-for (const b of document.querySelectorAll("[data-mode]")) b.onclick = () => setMode(b.dataset.mode);
-document.getElementById("smaller").onclick = () => resize(-3);
-document.getElementById("bigger").onclick = () => resize(3);
+
+// ---- settings panel ----
+const settingsEl = $("settings"), scrim = $("scrim");
+let settings = null, poll = null, lastFocus = null;
+
+async function api(method, path, body) {
+  const res = await fetch(path, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
+  return res.json();
+}
+async function loadSettings() {
+  try {
+    settings = await api("GET", "/api/settings");
+  } catch (err) { $("terms-state").textContent = "Could not load settings: " + err.message; return; }
+  if (!termsDirty && !settingsEl.querySelector("#terms input:focus")) renderTerms();
+  renderVoice(); renderModels();
+  const busy = status.state === "loading" || Object.values(settings.models).some(k => k.options && k.options.some(o => o.download && "percent" in o.download));
+  clearTimeout(poll);
+  if (busy && !settingsEl.hidden) poll = setTimeout(loadSettings, 1500);
+}
+function openSettings(tab) {
+  lastFocus = document.activeElement;
+  settingsEl.hidden = scrim.hidden = false;
+  $("size-now").textContent = currentSize() + " px";
+  if (tab) selectTab(tab);
+  loadSettings();
+  $("close-settings").focus();
+}
+function closeSettings() {
+  settingsEl.hidden = scrim.hidden = true; clearTimeout(poll);
+  lastFocus?.focus?.();
+}
+function selectTab(name) {
+  for (const tab of settingsEl.querySelectorAll('[role="tab"]')) {
+    const on = tab.id === "tab-" + name;
+    tab.setAttribute("aria-selected", String(on));
+    $(tab.getAttribute("aria-controls")).hidden = !on;
+  }
+}
+for (const tab of settingsEl.querySelectorAll('[role="tab"]')) tab.onclick = () => selectTab(tab.id.slice(4));
+
+// terms
+let termsDirty = false, saveTimer = null;
+function field(labelText, value, placeholder, extra = {}) {
+  const input = el("input", { type: "text", value, placeholder, autocomplete: "off", spellcheck: false, ...extra });
+  input.addEventListener("input", queueSave);
+  return el("div", {}, el("label", {}, labelText, input));
+}
+function termCard(t) {
+  const card = el("div", { className: "card term" });
+  const remove = el("button", { className: "remove", textContent: "Remove", type: "button" });
+  remove.setAttribute("aria-label", "Remove this term");
+  remove.onclick = () => { card.remove(); queueSave(); };
+  card.append(
+    field("English name", t.term || "", "optional", { name: "term" }),
+    field("中文", t.zh || "", "same as English", { name: "zh", lang: "zh-Hant" }),
+    field("日本語", t.ja || "", "same as English", { name: "ja", lang: "ja" }),
+    el("div", { className: "last" },
+      field("Gets mistaken for (separate with commas)", (t.sounds_like || []).join("、"), "optional", { name: "sounds_like" }),
+      remove),
+  );
+  return card;
+}
+function renderTerms() {
+  const box = $("terms"); box.textContent = "";
+  for (const t of settings.terms) box.append(termCard(t));
+  if (!settings.terms.length) box.append(el("p", { className: "hint", textContent: "No terms yet. Add your product names first." }));
+  $("terms-state").textContent = settings.terms_error ? "glossary.yaml has a mistake: " + settings.terms_error : "";
+  $("terms-state").className = "grow" + (settings.terms_error ? " note-err" : "");
+}
+function readTerms() {
+  return [...$("terms").querySelectorAll(".term")].map(card => Object.fromEntries(
+    [...card.querySelectorAll("input")].map(i => [i.name, i.value])));
+}
+function queueSave() {
+  termsDirty = true; clearTimeout(saveTimer);
+  $("terms-state").className = "grow"; $("terms-state").textContent = "Saving…";
+  saveTimer = setTimeout(saveTerms, 600);
+}
+async function saveTerms() {
+  try {
+    const res = await api("PUT", "/api/terms", { terms: readTerms() });
+    $("terms-state").className = "grow note-ok"; $("terms-state").textContent = `Saved · ${res.count} term${res.count === 1 ? "" : "s"}`;
+    termsDirty = false;
+  } catch (err) { $("terms-state").className = "grow note-err"; $("terms-state").textContent = "Not saved: " + err.message; }
+}
+$("add-term").onclick = () => {
+  const box = $("terms"); box.querySelector("p.hint")?.remove();
+  const card = termCard({}); box.prepend(card); card.querySelector("input").focus();
+};
+
+// voice
+const HEARD_WHEN = { ja: "Heard when someone speaks Chinese", zh: "Heard when someone speaks Japanese" };
+function option(value, label, selected) { return el("option", { value, textContent: label, selected }); }
+function renderVoice() {
+  const v = settings.voice, box = $("voices"); box.textContent = "";
+  $("voice-on").checked = v.on; $("voice-on").disabled = !Object.values(v.languages).some(l => l.device);
+  for (const [lang, l] of Object.entries(v.languages)) {
+    const out = el("select", { id: "out-" + lang });
+    out.append(option("", "Off", !l.device), option("default", "System output", l.device === "default"));
+    for (const name of v.outputs) out.append(option(name, name, l.device === name));
+    if (l.device && l.device !== "default" && !v.outputs.includes(l.device)) out.append(option(l.device, l.device + " (not connected)", true));
+    out.value = l.device || "";
+    out.onchange = () => api("POST", "/api/voice", { lang, device: out.value }).then(loadSettings).catch(showVoiceError);
+    const voice = el("select", { id: "voice-" + lang });
+    for (const name of l.voices) voice.append(option(name, name, name === l.voice));
+    voice.value = l.voice;
+    voice.onchange = () => api("POST", "/api/voice", { lang, voice: voice.value }).catch(showVoiceError);
+    const preview = el("button", { textContent: "Preview", type: "button" });
+    preview.onclick = () => api("POST", "/api/voice/preview", { lang, voice: voice.value }).catch(showVoiceError);
+    box.append(el("div", { className: "card" },
+      el("h4", {}, el("span", { className: "tag " + lang, textContent: TAG[lang] }), l.name + " voice"),
+      el("p", { className: "sub", textContent: HEARD_WHEN[lang] }),
+      el("div", { className: "voice-grid" },
+        el("div", {}, el("label", { htmlFor: "out-" + lang, textContent: "Plays on" }), out),
+        el("div", {}, el("label", { htmlFor: "voice-" + lang, textContent: "Voice" }), voice),
+        preview)));
+  }
+  const hasVirtualMic = v.outputs.some(name => /blackhole/i.test(name));
+  $("voice-hint").className = "hint";
+  $("voice-hint").textContent = "The microphone is ignored while the tool is speaking, so it never translates its own voice. "
+    + (hasVirtualMic ? "To speak into a meeting, pick BlackHole here and choose it as the microphone in Zoom or Teams."
+                     : "To speak into a Zoom or Teams meeting, install BlackHole; it will then appear in the list.")
+    + " More voices: System Settings → Accessibility → Spoken Content.";
+}
+function showVoiceError(err) { $("voice-hint").className = "hint note-err"; $("voice-hint").textContent = err.message; }
+$("voice-on").onchange = e => send({ type: "voice", on: e.target.checked });
+
+// models
+const KIND = { asr: "Speech recognition", mt: "Translation" };
+function renderModels() {
+  const m = settings.models, box = $("models"); box.textContent = "";
+  const loading = status.state === "loading";
+  for (const kind of ["asr", "mt"]) {
+    box.append(el("h3", { textContent: KIND[kind] }));
+    for (const o of m[kind].options) {
+      const current = o.id === m[kind].current;
+      const card = el("div", { className: "card model" + (current ? " current" : "") });
+      const size = o.size_gb ? `${o.size_gb} GB download · about ${o.memory_gb} GB memory${o.measured ? "" : " (estimate)"}` : o.id;
+      card.append(el("div", {}, el("div", { className: "name", textContent: o.name }), el("div", { className: "meta", textContent: size })));
+      const actions = el("div", { className: "actions" });
+      const post = (path, body) => api("POST", path, body).then(loadSettings).catch(err => { note.className = "note note-err"; note.textContent = err.message; });
+      const note = el("div", { className: "note", textContent: o.note });
+      if (current) actions.append(el("span", { className: "badge", textContent: "In use" }));
+      else if (o.downloaded) {
+        const use = el("button", { className: "primary", textContent: "Use", disabled: loading });
+        use.onclick = () => post("/api/models/use", { kind, id: o.id });
+        actions.append(use);
+      } else if (o.download && "percent" in o.download) {
+        const cancel = el("button", { textContent: "Cancel" });
+        cancel.onclick = () => post("/api/models/cancel", { id: o.id });
+        actions.append(el("span", { className: "meta", textContent: o.download.percent + "%" }), cancel);
+      } else {
+        const tooBig = o.size_gb + 1 > m.disk_free_gb;
+        const get = el("button", { textContent: `Download ${o.size_gb} GB`, disabled: tooBig });
+        get.onclick = () => post("/api/models/download", { id: o.id });
+        actions.append(get);
+        if (tooBig) { note.className = "note note-err"; note.textContent = `Needs ${o.size_gb} GB plus working room; only ${m.disk_free_gb} GB is free. ` + o.note; }
+        else if (o.download && o.download.error) { note.className = "note note-err"; note.textContent = "Download failed: " + o.download.error; }
+      }
+      card.append(actions);
+      if (!current && o.download && "percent" in o.download) card.append(el("div", { className: "progress" }, el("i", { style: `width:${o.download.percent}%` })));
+      if (m.memory_gb && o.memory_gb > m.memory_gb * 0.6 && !current) note.textContent += ` This Mac has ${m.memory_gb} GB, so it may be tight.`;
+      card.append(note);
+      box.append(card);
+    }
+  }
+  $("machine").textContent = `This Mac: ${m.disk_free_gb} GB of disk free` + (m.memory_gb ? `, ${m.memory_gb} GB of memory.` : ".");
+}
+
+// ---- wiring ----
+function typing(e) { return /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName); }
 function onKey(e) {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === "Escape" && !settingsEl.hidden) { closeSettings(); return; }
+  if (typing(e)) return;  // typing a term must not switch modes
   const key = e.key.toLowerCase();
   const mode = { "0": "auto", a: "auto", "1": "zh", "2": "ja" }[key];
   if (mode) setMode(mode);
   else if (key === "v") toggleVoice();
+  else if (key === "s") settingsEl.hidden ? openSettings() : closeSettings();
   else if (key === "f" && !floatBtn.hidden) toggleFloat().catch(err => console.error(err));
   else if (e.key === "+" || e.key === "=") resize(3);
   else if (e.key === "-") resize(-3);
 }
 addEventListener("keydown", onKey);
+for (const b of document.querySelectorAll("[data-mode]")) b.onclick = () => setMode(b.dataset.mode);
+voiceBtn.onclick = toggleVoice;
+floatBtn.onclick = () => toggleFloat().catch(err => console.error(err));
+$("open-settings").onclick = () => openSettings();
+$("close-settings").onclick = closeSettings;
+scrim.onclick = closeSettings;
+$("smaller").onclick = () => resize(-3);
+$("bigger").onclick = () => resize(3);
 try { const saved = localStorage.getItem("size"); if (saved) document.documentElement.style.setProperty("--size", saved + "px"); } catch {}
 connect();
 </script>
