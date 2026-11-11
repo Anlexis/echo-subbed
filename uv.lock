@@ -192,7 +192,7 @@ source = { editable = "." }
 dependencies = [
     { name = "datasets" },
     { name = "fastapi" },
-    { name = "macloop" },
+    { name = "macloop", marker = "sys_platform == 'darwin'" },
     { name = "mlx-audio" },
     { name = "mlx-lm" },
     { name = "numpy" },
@@ -214,7 +214,7 @@ dev = [
 requires-dist = [
     { name = "datasets", specifier = ">=5.2.0" },
     { name = "fastapi", specifier = ">=0.162.3" },
-    { name = "macloop", specifier = ">=0.3.1" },
+    { name = "macloop", marker = "sys_platform == 'darwin'", specifier = ">=0.3.1" },
     { name = "mlx-audio", specifier = ">=0.6.5" },
     { name = "mlx-lm", specifier = ">=0.32.2" },
     { name = "numpy", specifier = ">=2.5.4" },

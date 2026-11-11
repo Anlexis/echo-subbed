@@ -1,46 +1,132 @@
 # Echo-subbed
 
-Local, offline, real-time translation between Taiwan Mandarin and Japanese.
-See CLAUDE.md for the stack, constraints and phases.
+Live subtitles and voice translation between Taiwan Mandarin (Traditional
+Chinese, with English terms mixed in) and Japanese. Everything runs on the Mac
+itself: no cloud service hears the meeting.
 
-## Phase 1: in-person subtitles
+It listens to the microphone, and optionally to a meeting app such as Zoom or
+Teams, cuts the audio into sentences, recognises and translates each one, and
+shows both languages in a browser page. It can also speak the translation.
+
+`CLAUDE.md` holds the project's constraints, the build order and the backlog.
+Read it before changing anything.
+
+## Status
+
+| Part | State |
+| --- | --- |
+| Phase 0: scripts that score ASR and MT models | Done |
+| Phase 1: in-person subtitles from the microphone | Done, used in real conversation |
+| Phase 2: Zoom/Teams audio as a second channel, floating window | Done, confirmed on a real meeting app |
+| Phase 3: spoken translations | Built; speaking into a meeting through BlackHole is untested |
+| Joining sentences split by a pause | Built; tested on recordings only |
+| Terms and names list | Built; tested on synthesised speech only |
+| Settings panel (terms, voice, models, display) | Built; model download and voice preview untested |
+| Sharing with colleagues, other language pairs, pause button, saved transcript | Not started (see the backlog in `CLAUDE.md`) |
+
+## Requirements
+
+- An Apple Silicon Mac (M-series). The models run on MLX. Developed on an M4
+  with 24 GB; the target is an M3 MacBook Air or Pro.
+- [uv](https://docs.astral.sh/uv/) (`brew install uv`). It installs Python 3.12
+  and every dependency.
+- About 4.5 GB of disk for the default models, and about 5 GB of free memory.
+- Chrome or Edge for the floating window (Safari shows the page but cannot float it).
+- Optional: `ffmpeg` to play non-WAV recordings with `--file`; BlackHole to
+  speak into a meeting.
+
+## Quick start
 
 ```bash
-uv run echo-subbed            # then open http://127.0.0.1:8765
-uv run echo-subbed --list-devices
-uv run echo-subbed --device "MacBook Air Microphone"
-uv run echo-subbed --file some.wav    # play a recording instead of the mic
+git clone git@github.com:Anlexis/echo-subbed.git
+cd echo-subbed
+uv sync
+uv run echo-subbed --download     # first run only: fetches the models (about 4.5 GB)
 ```
 
-In the page: **0** auto-detect the speaker's language, **1** lock to Chinese
-(shows Japanese), **2** lock to Japanese (shows Chinese), **+ / -** text size.
+Then open http://127.0.0.1:8765 and speak. Later runs need no network:
 
-- Runs offline: it only uses models already downloaded. If one is missing, run
-  once with `--download` while online.
-- The first run asks for microphone permission for the app you launch it from
-  (Terminal or VS Code). Without it macOS delivers silence and nothing appears.
-- A sentence closes after a 0.5 s pause, or is cut at 8 s. If the same speaker
-  carries on within 2 s, the new piece joins that line and the line is
-  re-translated in place (`--merge-gap SECONDS`, 0 = off). Voice waits until the
-  line can no longer change, so it starts up to 2 s after the speaker stops.
-- Per-sentence timings print in the terminal and append to `logs/timings.jsonl`.
-  "total" counts from the moment the sentence closed to the translation.
+```bash
+uv run echo-subbed
+```
 
-## Settings
+The first run asks for microphone permission for the app it was started from
+(Terminal or Visual Studio Code). Without it macOS delivers silence and nothing
+appears.
 
-Press **S** in the page (or the Settings button). Choices are remembered in
-`settings.json`; command-line flags still win when given.
+## Using it
+
+### Keys in the page
+
+| Key | Does |
+| --- | --- |
+| 0 | Auto-detect who is speaking into the mic (Chinese or Japanese) |
+| 1 | Lock the mic to a Chinese speaker (shows Japanese) |
+| 2 | Lock the mic to a Japanese speaker (shows Chinese) |
+| F | Floating always-on-top subtitle window |
+| V | Voice on or off (when an output is set) |
+| S | Settings |
+| + / - | Text size |
+
+### In person
+
+```bash
+uv run echo-subbed
+uv run echo-subbed --list-devices                 # microphones, then speech outputs
+uv run echo-subbed --device "MacBook Air Microphone"
+```
+
+### Zoom or Teams
+
+```bash
+uv run echo-subbed --list-apps          # names of running apps
+uv run echo-subbed --app zoom           # the mic plus Zoom's audio, as two channels
+```
+
+- **One-time permission:** System Settings → Privacy & Security → Screen &
+  System Audio Recording, for the app you start it from. Quit and reopen that app.
+- Start the meeting app first, and use the name `--list-apps` shows.
+- The meeting app's audio is treated as Chinese (`--app-lang`); the mic is
+  auto-detected (`--mic-lang`).
+- Without headphones the mic also hears the meeting. Mic sentences that overlap
+  app audio are dropped. With headphones add `--no-echo-gate`, so people talking
+  over each other are both kept.
+
+### Voice
+
+```bash
+uv run echo-subbed --speak "MacBook Air Speakers"                  # every translation, one output
+uv run echo-subbed --speak ja="AirPods"                            # only the Japanese voice
+uv run echo-subbed --app zoom --speak ja="AirPods" --speak zh="BlackHole 2ch"
+```
+
+- `--speak LANG=DEVICE` sends the translation **into** that language to its own
+  output: `ja=` is the Japanese voice, heard when someone speaks Chinese.
+- **Into a meeting:** install BlackHole (`brew install blackhole-2ch`, then
+  restart), pass `--speak zh="BlackHole 2ch"`, and choose BlackHole 2ch as the
+  microphone in Zoom or Teams.
+- The mic is ignored while the tool speaks. If every output is earphones or
+  BlackHole, add `--full-duplex` to keep listening.
+- Voice starts up to 2 s after the speaker stops: it waits until the subtitle
+  line can no longer change.
+- Voices are macOS's own (Kyoko, Meijia by default); `--voice ja=NAME` or the
+  settings panel changes them.
+
+### Settings panel
+
+Press **S**. Choices are kept in `settings.json`; command-line flags win when given.
 
 - **Terms & names:** add, edit and remove entries; saved as you type.
-- **Voice:** per language, pick the output and the voice, and preview it.
-- **Models:** switch between downloaded models, or download a larger one. The
-  list shows download size, memory needed, and measured accuracy where available.
+- **Voice:** per language, the output and the voice.
+- **Models:** switch between downloaded models, or download a larger one. Each
+  shows download size, memory needed, and measured accuracy where available.
 - **Display:** subtitle text size.
 
-## Terms and names
+### Terms and names
 
 `glossary.yaml` lists the product names and people's names the tool must get
-right. Save the file and it applies to the next sentence; no restart.
+right. Edit it in the settings panel or as a file; a change applies from the
+next sentence.
 
 ```yaml
 terms:
@@ -51,82 +137,123 @@ terms:
     sounds_like: [斎藤, 齋藤, さいとう]   # what it gets mistaken for
 ```
 
-- Recognition is nudged toward the listed spelling, anything on the `sounds_like`
-  list is corrected to it, and translation is told how to render it.
-- Katakana near-misses of a listed reading are corrected too (エージェンティックスパー).
-- With a terms list, a non-speech sound makes the recogniser read the list back;
-  those lines, and unsure one-character blips, are dropped as noise.
+- Recognition is nudged toward the listed spelling, anything on `sounds_like` is
+  corrected to it, and translation is told how to render it.
 - Japanese-form characters in Chinese subtitles are converted automatically
-  (渡辺 → 渡邊), so a name only needs an entry when it has look-alikes, like 斉藤 / 斎藤.
+  (渡辺 → 渡邊). A name needs an entry only when it has look-alikes, such as
+  斉藤 / 斎藤, which read differently in Chinese.
 
-## Phase 3: voice
+### Other options
 
-```bash
-uv run echo-subbed --list-devices                        # mics, then speech outputs
-uv run echo-subbed --speak "MacBook Air Speakers"        # speak every translation there
-uv run echo-subbed --speak ja="AirPods"                  # only Japanese, in the earphones
-uv run echo-subbed --app zoom --speak ja="AirPods" --speak zh="BlackHole 2ch"
+| Flag | Does |
+| --- | --- |
+| `--merge-gap SECONDS` | A speaker who resumes within this long extends the same line (default 2; 0 = off) |
+| `--asr`, `--mt` | Model ids from Hugging Face, overriding the settings panel |
+| `--file`, `--app-file` | Play a recording as the mic or app channel, for testing |
+| `--port` | Port for the page (default 8765) |
+| `--download` | Allow fetching missing models; otherwise the app never goes online |
+
+## How it works
+
+```
+microphone ─┐                                             ┌─ browser page (WebSocket)
+            ├─ Silero VAD ─ sentence ─ ASR ─ fix terms ─ MT ─┤
+meeting app ┘   per channel   cutter    (Qwen3-ASR)   (Hy-MT2) └─ macOS voice (say)
 ```
 
-- `--speak DEVICE` speaks all translations on that output (`default` = system
-  output). `--speak LANG=DEVICE` sends the translation **into** that language to
-  its own output: `ja=` is the Japanese voice (heard when someone speaks Chinese),
-  `zh=` the Chinese voice. **V** in the page turns voice on and off.
-- **Into a meeting:** install BlackHole (`brew install blackhole-2ch`, then restart),
-  pass `--speak zh="BlackHole 2ch"`, and choose BlackHole 2ch as the microphone in
-  Zoom/Teams. The far side then hears the Chinese voice, not the original speaker.
-- **Half-duplex:** the mic is ignored while the tool is speaking, so it never
-  translates its own voice. If every output is earphones or BlackHole, add
-  `--full-duplex` to keep listening.
-- Voices are macOS's built-in Kyoko (ja) and Meijia (zh-TW); change with
-  `--voice ja=NAME`, speed with `--voice-rate`.
-- When speech falls behind, the oldest waiting sentence is skipped (it stays on screen).
+- **One sentence at a time.** A sentence closes after a 0.5 s pause, or is cut
+  at 8 s. If the same speaker carries on within 2 s, the piece joins the same
+  line and the line is translated again in place.
+- **Language.** In auto mode the recogniser chooses between Chinese and Japanese
+  only. On the app channel the language is fixed.
+- **Noise.** Lines that are a filler sound, the terms list read back, or an
+  unsure one-character blip are dropped.
+- **One thread owns the models.** MLX work all happens on the engine thread;
+  audio capture and speech run on their own threads.
 
-## Phase 2: Zoom / Teams meetings
+| File in `src/echo_subbed/` | Holds |
+| --- | --- |
+| `server.py` | Command line, audio sources, the engine loop, the page and WebSocket |
+| `api.py`, `settings.py` | Settings endpoints; model list, downloads, voices, saved choices |
+| `pipeline.py` | One sentence in, subtitle events out; joining; noise filters |
+| `segmenter.py`, `channels.py` | Sentence cutting from VAD output; several channels and the echo gate |
+| `asr.py`, `mt.py` | Wrappers for Qwen3-ASR (mlx-audio) and Hy-MT2 (mlx-lm) |
+| `glossary.py`, `textnorm.py` | Terms list and corrections; script conversion, scoring, number highlighting |
+| `speech.py` | Speaking with `say`, half-duplex timing, holding speech until a line is final |
+| `static/index.html` | The whole page: subtitles, floating window, settings panel |
+| `bakeoff.py`, `samples.py` | Used by the scoring scripts in `scripts/` |
 
-```bash
-uv run echo-subbed --list-apps          # names of running apps
-uv run echo-subbed --app zoom           # mic + Zoom's audio as two channels
-uv run echo-subbed --app teams --app-lang zh --mic-lang auto
-```
+Per-sentence timings print in the terminal and append to `logs/timings.jsonl`.
+"total" counts from the moment a sentence closed to its translation.
 
-- **One-time permission:** app-audio capture needs System Settings → Privacy &
-  Security → Screen & System Audio Recording for the app you launch from
-  (Terminal or Visual Studio Code). Quit and reopen that app afterwards.
-- **The channel decides the language:** the meeting app's audio is treated as
-  Chinese (`--app-lang`), the mic is auto-detected (`--mic-lang`); keys 0/1/2
-  still switch the mic.
-- **Floating window:** press **F** (or the Float button) in Chrome or Edge for a
-  small always-on-top subtitle window to place over the meeting.
-- **Echo:** without headphones the mic also hears the meeting. Mic sentences that
-  overlap app audio are dropped; with headphones, add `--no-echo-gate` so talking
-  over each other is kept.
-- Start the meeting app before echo-subbed, and use the name shown by `--list-apps`.
-
-## Phase 0: bake-off
+## Development
 
 ```bash
 uv sync
-uv run scripts/fetch_samples.py     # public stand-in test data -> samples/public/
-uv run scripts/bakeoff_asr.py       # -> results/asr_summary.md, asr_details.jsonl
-uv run scripts/bakeoff_mt.py        # -> results/mt_summary.md, mt_details.jsonl, mt_rating_sheet.csv
-uv run pytest
+uv run pytest            # 71 tests, about a second; needs no models, mic or network
 ```
 
-Models download from Hugging Face on first use (about 4.5 GB for the defaults).
-Compare other models with `--models <repo-id> ...` on either bake-off script.
+The tests cover everything that does not need audio hardware or a model:
+sentence cutting, joining, noise filters, the terms list, the settings
+endpoints and the WebSocket. Models and macOS tools are replaced by fakes.
 
-### Your own recordings
+To try a change end to end without a microphone, play a recording:
 
-Put each recording in `samples/own/zh/` or `samples/own/ja/` with a same-named
-transcript: `meeting1.wav` + `meeting1.txt`. Both bake-off scripts pick them up
-automatically alongside the public clips.
+```bash
+uv run echo-subbed --file some.wav
+```
 
-### Reading the ASR table
+### Scoring models (Phase 0)
 
-- **error %**: character errors for Chinese/Japanese plus word errors for English terms.
-- **EN terms kept %**: share of English words in the reference that the model wrote.
-- **language right %**: how often the model's own language pick was correct.
-- **forced** gives the language up front; **auto** lets the model pick from every
-  language; **auto-pair** lets it pick between Chinese and Japanese only;
-  **auto-pair 2s** does that on just the first 2 seconds of speech.
+```bash
+uv run scripts/fetch_samples.py     # public stand-in clips -> samples/public/
+uv run scripts/bakeoff_asr.py       # -> results/asr_summary.md
+uv run scripts/bakeoff_mt.py        # -> results/mt_summary.md, mt_rating_sheet.csv
+```
+
+Your own recordings go in `samples/own/zh/` or `samples/own/ja/` as an audio
+file plus a same-named `.txt` transcript; both scripts pick them up. Compare
+other models with `--models <repo-id> ...`. In the ASR table, **forced** gives
+the language up front, **auto** lets the model pick any language, and
+**auto-pair** lets it pick between Chinese and Japanese only.
+
+Measured on an M4 with 40 clips per language (public stand-in data, not meetings):
+
+| Model | Chinese errors | Japanese errors | Memory |
+| --- | --- | --- | --- |
+| Qwen3-ASR 1.7B 8-bit (default) | 6.9% | 5.6% | 3.4 GB |
+| Qwen3-ASR 0.6B 8-bit | 6.9% | 9.5% | 1.8 GB |
+
+Hy-MT2 1.8B 4-bit translates a short sentence in about 0.3 s and uses 1.3 GB.
+
+### Working in a cloud or Linux session
+
+A session without an Apple Silicon Mac can read, edit and test the code, but
+cannot run the app for real.
+
+- **Works:** `uv sync` and `uv run pytest`. Every dependency has a Linux build
+  (x86-64, glibc 2.35 or newer), and the Mac-only capture library is skipped
+  there. This was checked by resolving the dependencies for Linux, not by
+  running on a Linux machine.
+- **Does not work:** recognition and translation at useful speed, the
+  microphone, app-audio capture, and speech. These need MLX on Apple Silicon,
+  macOS permissions, and the `say` command.
+- **So:** verify logic changes with tests, using the fakes already in `tests/`,
+  and say plainly that mic, app-audio, voice or model behaviour still needs a
+  check on a Mac.
+- Not in the repository: models, `samples/public/`, `results/`, `logs/`,
+  `settings.json`.
+
+## Known limits
+
+- Tested mostly on recordings and synthesised speech; real meetings will differ.
+- A forced cut at 8 s can split a long sentence; joining repairs most of these.
+- Two complete sentences spoken within 2 s become one line.
+- The larger models in the settings panel show estimates until someone measures them.
+- macOS shows its screen-recording indicator while app audio is captured.
+
+## What it is built on
+
+Qwen3-ASR and Hy-MT2 (Apache 2.0), Silero VAD (MIT), mlx-audio and mlx-lm (MIT),
+macloop (MIT), OpenCC data (Apache 2.0), FastAPI (MIT). BlackHole, if you
+install it, is GPL-3.0 and is not part of this repository.

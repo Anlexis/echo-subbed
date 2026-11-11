@@ -45,6 +45,13 @@ with English terms mixed in) and Japanese. Users: me (reads both) and my supervi
 - Dropped for now: click-a-word-to-fix in the live page. Fixing needs someone who
   reads the source language; the terms list covers the need.
 
+## Working on this repo
+- README.md explains how to run, test and navigate the code; read it first.
+- `uv sync`, then `uv run pytest` (no models, mic or network needed). Keep it passing.
+- In a cloud or Linux session only the tests can run. Anything touching the mic,
+  app audio, voice or the models must be reported as unverified until I try it on a Mac.
+- Commit to a branch and open a pull request; don't push to main without asking.
+
 ## Conventions
 - Show source text next to translation; highlight numbers.
 - Target latency: under 2s from sentence end to translation shown.
