@@ -101,6 +101,7 @@ def test_page_and_websocket_mode_switch_and_history():
     with TestClient(create_app(hub, engine)) as client:
         assert "Echo-subbed" in client.get("/").text
         with client.websocket_connect("/ws") as ws:
+            assert ws.receive_json() == {"type": "role", "viewer": False}
             assert ws.receive_json()["mode"] == "auto"
             history = ws.receive_json()
             assert history["sentences"][0]["translation"]["text"] == "こんにちは"

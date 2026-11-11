@@ -22,7 +22,7 @@ Read it before changing anything.
 | Joining sentences split by a pause | Built; tested on recordings only |
 | Terms and names list | Built; tested on synthesised speech only |
 | Settings panel (terms, voice, models, display) | Built; model download and voice preview untested |
-| Sharing with colleagues, other language pairs, pause button, saved transcript | Not started (see the backlog in `CLAUDE.md`) |
+| Sharing: read-along over the network, installer for colleagues | Built; installer tested on a fresh copy on one Mac only |
 
 ## Requirements
 
@@ -151,7 +151,42 @@ terms:
 | `--asr`, `--mt` | Model ids from Hugging Face, overriding the settings panel |
 | `--file`, `--app-file` | Play a recording as the mic or app channel, for testing |
 | `--port` | Port for the page (default 8765) |
+| `--share` | Let others on the network read the subtitles with an access code |
+| `--open` | Open the page in the browser once the app is up |
+| `--setup` | Download the default models, then exit |
 | `--download` | Allow fetching missing models; otherwise the app never goes online |
+
+## Sharing with colleagues
+
+### Letting others read along
+
+```bash
+uv run echo-subbed --share
+```
+
+The terminal (and Settings → Sharing) shows an address and a 6-digit code.
+Anyone on the same Wi-Fi or office network opens the address in a browser, on a
+Mac, Windows PC or phone, and types the code. They get the subtitles and nothing
+else: they cannot change modes, voice, models or terms.
+
+- Only one Mac needs to run Echo-subbed; everyone else just needs a browser.
+- The code changes each time the app starts. Eight wrong tries lock that device out for a minute.
+- macOS may ask whether to allow incoming connections: choose Allow.
+- Subtitles cross the local network unencrypted. Use it on a network you trust.
+
+### Installing it on a colleague's Mac
+
+They need an Apple Silicon Mac and this folder (as a GitHub collaborator, or as
+a zip you send them). Then, in Terminal, from the folder:
+
+```bash
+zsh install.sh
+```
+
+It installs uv if missing, the packages and the models (about 4.5 GB), and
+creates **Echo-subbed.command**. Double-clicking that starts the app and opens
+the page. There is no signed `.app` yet, and no Windows version of the app
+itself; Windows colleagues can read along with `--share`.
 
 ## How it works
 
@@ -175,6 +210,7 @@ meeting app ┘   per channel   cutter    (Qwen3-ASR)   (Hy-MT2) └─ macOS vo
 | --- | --- |
 | `server.py` | Command line, audio sources, the engine loop, the page and WebSocket |
 | `api.py`, `settings.py` | Settings endpoints; model list, downloads, voices, saved choices |
+| `sharing.py` | Access code, read-only viewers, the code-entry page |
 | `pipeline.py` | One sentence in, subtitle events out; joining; noise filters |
 | `segmenter.py`, `channels.py` | Sentence cutting from VAD output; several channels and the echo gate |
 | `asr.py`, `mt.py` | Wrappers for Qwen3-ASR (mlx-audio) and Hy-MT2 (mlx-lm) |

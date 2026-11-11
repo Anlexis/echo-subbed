@@ -22,8 +22,8 @@ from pathlib import Path
 from typing import Iterator
 
 import numpy as np
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from . import settings as st
 from .api import add_settings_routes
@@ -31,6 +31,7 @@ from .channels import Router
 from .glossary import GlossaryFile
 from .pipeline import MODES, PAIR, Interpreter
 from .segmenter import FRAME, SAMPLE_RATE
+from .sharing import COOKIE, JOIN_PAGE, Access, lan_address, new_code
 from .speech import HeldSpeech, Speaker, output_devices, per_language
 
 log = logging.getLogger("echo_subbed")
@@ -51,6 +52,7 @@ class Hub:
         self.sentences: deque[dict] = deque(maxlen=history)
         self.status = {"type": "status", "state": "loading", "mode": "auto", "detail": "", "channels": {}}
         self.loop: asyncio.AbstractEventLoop | None = None
+        self.viewers = 0  # other people's browsers currently watching
 
     def emit(self, event: dict) -> None:
         """Safe to call from the worker thread."""
@@ -384,9 +386,14 @@ class Engine(threading.Thread):
 
 # ---- web -----------------------------------------------------------------------
 
-def create_app(hub: Hub, engine=None) -> FastAPI:
-    """engine: anything with start() and set_mode(); None serves the page only (tests)."""
+def create_app(hub: Hub, engine=None, access: Access | None = None, share_url: str | None = None) -> FastAPI:
+    """engine: anything with start() and set_mode(); None serves the page only (tests).
+
+    access: who may view and who may control. By default only this Mac can do either.
+    """
     from contextlib import asynccontextmanager
+
+    access = access or Access()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -398,23 +405,60 @@ def create_app(hub: Hub, engine=None) -> FastAPI:
             engine.stop_event.set()
 
     app = FastAPI(lifespan=lifespan)
+
+    @app.middleware("http")
+    async def gate(request: Request, call_next):
+        host = request.client.host if request.client else None
+        if request.url.path.startswith("/api/") and not access.may_control(host):
+            return JSONResponse({"detail": "only the presenter's Mac can change settings"}, status_code=403)
+        return await call_next(request)
+
     if engine is not None and hasattr(engine, "glossary_file"):
         add_settings_routes(app, engine)
 
+    @app.get("/api/share")
+    async def share_info() -> dict:
+        return {"on": bool(access.code), "url": share_url, "code": access.code, "viewers": hub.viewers}
+
     @app.get("/")
-    async def index():
+    async def index(request: Request):
+        host = request.client.host if request.client else None
+        if not access.may_view(host, request.cookies):
+            if not access.code:
+                return HTMLResponse("Sharing is off on the presenter's Mac.", status_code=403)
+            return HTMLResponse(JOIN_PAGE, headers={"Cache-Control": "no-store"})
         # no-cache: after an update the browser must not show the old page
         return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
+    @app.post("/join")
+    async def join(request: Request, body: dict):
+        host = request.client.host if request.client else "?"
+        token = access.join(host, str(body.get("code", "")))
+        if not token:
+            locked = access._tries.get(host, (0, 0))[0] >= 8
+            return JSONResponse({"detail": "wrong code"}, status_code=429 if locked else 403)
+        response = JSONResponse({"ok": True})
+        response.set_cookie(COOKIE, token, httponly=True, samesite="strict", max_age=12 * 3600)
+        return response
+
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket):
+        host = ws.client.host if ws.client else None
+        if not access.may_view(host, ws.cookies):
+            await ws.close(code=4403)
+            return
+        owner = access.may_control(host)
         await ws.accept()
+        await ws.send_json({"type": "role", "viewer": not owner})
         await ws.send_json(hub.status)
         await ws.send_json({"type": "history", "sentences": list(hub.sentences)})
         hub.clients.add(ws)
+        hub.viewers += not owner
         try:
             while True:
                 msg = await ws.receive_json()
+                if not owner:
+                    continue  # viewers only watch
                 if msg.get("type") == "mode" and msg.get("mode") in MODES:
                     if engine:
                         engine.set_mode(msg["mode"], msg.get("channel", "mic"))
@@ -426,8 +470,22 @@ def create_app(hub: Hub, engine=None) -> FastAPI:
             pass
         finally:
             hub.clients.discard(ws)
+            hub.viewers -= not owner
 
     return app
+
+
+def setup_models() -> None:
+    """Fetch the default models once (the only step that needs the internet)."""
+    from huggingface_hub import snapshot_download
+
+    for repo in (st.DEFAULTS["asr"], st.DEFAULTS["mt"], "mlx-community/silero-vad"):
+        if st.is_downloaded(repo):
+            print(f"  already here: {repo}")
+            continue
+        print(f"  downloading:  {repo}")
+        snapshot_download(repo)
+    print("Models are ready. From now on the app works without the internet.")
 
 
 def main() -> None:
@@ -462,9 +520,16 @@ def main() -> None:
     ap.add_argument("--asr", help="speech recognition model (default: the one chosen in settings)")
     ap.add_argument("--mt", help="translation model (default: the one chosen in settings)")
     ap.add_argument("--glossary", type=Path, default=Config.glossary)
+    ap.add_argument("--share", action="store_true",
+                    help="let others on this network read the subtitles in a browser, with an access code")
+    ap.add_argument("--open", action="store_true", help="open the page in the browser once the app is up")
+    ap.add_argument("--setup", action="store_true", help="download the default models, then exit")
     ap.add_argument("--download", action="store_true",
                     help="allow fetching missing models from Hugging Face (otherwise fully offline)")
     args = ap.parse_args()
+    if args.setup:
+        setup_models()
+        return
     if not args.download:
         # Never touch the network: use only models already on this Mac.
         os.environ.setdefault("HF_HUB_OFFLINE", "1")
@@ -498,8 +563,20 @@ def main() -> None:
         app=args.app, app_file=args.app_file, mic_lang=args.mic_lang, app_lang=args.app_lang,
         echo_gate=not args.no_echo_gate, speak=speak, voices=voices, voice_rate=args.voice_rate,
         half_duplex=not args.full_duplex, merge_gap_s=max(0.0, args.merge_gap)))
-    print(f"\n  Subtitles: http://127.0.0.1:{args.port}\n")
-    uvicorn.run(create_app(hub, engine), host="127.0.0.1", port=args.port, log_level="warning")
+    url = f"http://127.0.0.1:{args.port}"
+    print(f"\n  Subtitles: {url}", flush=True)
+    access, share_url = Access(), None
+    if args.share:
+        access = Access(new_code())
+        share_url = f"http://{lan_address() or '<this Mac>'}:{args.port}"
+        print(f"  For others on this network: {share_url}   access code: {access.code}", flush=True)
+    print(flush=True)
+    if args.open:
+        import webbrowser
+
+        threading.Timer(1.5, webbrowser.open, [url]).start()
+    uvicorn.run(create_app(hub, engine, access, share_url), host="0.0.0.0" if args.share else "127.0.0.1",
+                port=args.port, log_level="warning")
 
 
 if __name__ == "__main__":

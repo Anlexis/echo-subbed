@@ -38,7 +38,7 @@ with English terms mixed in) and Japanese. Users: me (reads both) and my supervi
    disk and memory allow, with size/speed/accuracy shown), voice picker (several
    voices per language), and the terms editor. The main reading surface is the
    floating window on a shared screen; keep it minimal and readable from a distance.
-4. Sharing: one-command install + launcher for Mac colleagues; subtitle page
+4. DONE, awaiting my test (signed .app still open): sharing: one-command install + launcher for Mac colleagues; subtitle page
    viewable by others on the office network; signed .app later. No Windows port.
 5. Any language pair, not only zh/ja (`--langs`).
 6. Last: pause-listening button; saved transcript (Zoom/Teams already have one).

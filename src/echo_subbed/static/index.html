@@ -55,6 +55,10 @@
   @keyframes pulse { 50% { opacity: .35; transform: scale(1.5); } }
   @media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } * { transition: none !important; } }
 
+  body.viewer .owner { display: none; }
+  .code { font: 700 34px ui-monospace, monospace; letter-spacing: .25em; color: var(--accent); }
+  .share-url { font: 600 18px ui-monospace, monospace; overflow-wrap: anywhere; }
+
   /* ---- subtitles ---- */
   main { flex: 1; overflow-y: auto; padding: 12px 16px 40vh; scroll-behavior: smooth; }
   .empty, .away { color: var(--muted); text-align: center; margin-top: 18vh; font-size: 18px; line-height: 1.9; }
@@ -146,16 +150,16 @@
 </head>
 <body>
 <header>
-  <div class="group segmented" role="group" aria-label="Who is speaking into the microphone">
+  <div class="group segmented owner" role="group" aria-label="Who is speaking into the microphone">
     <button data-mode="auto" aria-pressed="true"><kbd>0</kbd>自動 Auto</button>
     <button data-mode="zh"><kbd>1</kbd>中文 → 日本語</button>
     <button data-mode="ja"><kbd>2</kbd>日本語 → 中文</button>
   </div>
   <div class="status" aria-live="polite"><span class="dot loading" id="dot"></span><span id="state">Connecting…</span></div>
   <div class="group">
-    <button id="voice" hidden aria-pressed="false"><kbd>V</kbd>Voice</button>
+    <button id="voice" class="owner" hidden aria-pressed="false"><kbd>V</kbd>Voice</button>
     <button id="float" hidden aria-pressed="false"><kbd>F</kbd>Float</button>
-    <button id="open-settings" aria-haspopup="dialog"><kbd>S</kbd>Settings</button>
+    <button id="open-settings" class="owner" aria-haspopup="dialog"><kbd>S</kbd>Settings</button>
   </div>
 </header>
 <p class="away" id="away" hidden>字幕はフローティングウィンドウに表示中です。<br>字幕正顯示在浮動視窗中。</p>
@@ -172,6 +176,7 @@
     <button role="tab" id="tab-voice" aria-controls="panel-voice" aria-selected="false">Voice</button>
     <button role="tab" id="tab-models" aria-controls="panel-models" aria-selected="false">Models</button>
     <button role="tab" id="tab-display" aria-controls="panel-display" aria-selected="false">Display</button>
+    <button role="tab" id="tab-share" aria-controls="panel-share" aria-selected="false">Sharing</button>
   </div>
 
   <section class="tabpanel" id="panel-terms" role="tabpanel" aria-labelledby="tab-terms">
@@ -204,6 +209,11 @@
       <button id="smaller" aria-label="Smaller text"><kbd>-</kbd>Smaller</button>
       <button id="bigger" aria-label="Bigger text"><kbd>+</kbd>Bigger</button>
     </div>
+  </section>
+
+  <section class="tabpanel" id="panel-share" role="tabpanel" aria-labelledby="tab-share" hidden>
+    <p class="lead">Let people on the same network read the subtitles in their own browser, on any computer or phone. They can only watch.</p>
+    <div id="share"></div>
   </section>
 </aside>
 
@@ -268,8 +278,10 @@ function showStatus() {
   voiceBtn.setAttribute("aria-pressed", String(!!voice.on));
   voiceBtn.title = Object.entries(voice.devices || {}).map(([lang, dev]) => `${TAG[lang]} → ${dev}`).join("\n");
 }
+let viewer = false;
 function onEvent(e) {
-  if (e.type === "status") {
+  if (e.type === "role") { viewer = e.viewer; document.body.classList.toggle("viewer", viewer); }
+  else if (e.type === "status") {
     const wasLoading = status.state === "loading";
     Object.assign(status, e); showStatus();
     if (!settingsEl.hidden && (wasLoading !== (status.state === "loading") || "voice" in e)) loadSettings();
@@ -332,7 +344,7 @@ async function loadSettings() {
     settings = await api("GET", "/api/settings");
   } catch (err) { $("terms-state").textContent = "Could not load settings: " + err.message; return; }
   if (!termsDirty && !settingsEl.querySelector("#terms input:focus")) renderTerms();
-  renderVoice(); renderModels();
+  renderVoice(); renderModels(); renderShare();
   const busy = status.state === "loading" || Object.values(settings.models).some(k => k.options && k.options.some(o => o.download && "percent" in o.download));
   clearTimeout(poll);
   if (busy && !settingsEl.hidden) poll = setTimeout(loadSettings, 1500);
@@ -445,6 +457,29 @@ function renderVoice() {
 function showVoiceError(err) { $("voice-hint").className = "hint note-err"; $("voice-hint").textContent = err.message; }
 $("voice-on").onchange = e => send({ type: "voice", on: e.target.checked });
 
+// sharing
+async function renderShare() {
+  const box = $("share"); let info;
+  try { info = await api("GET", "/api/share"); } catch { return; }
+  box.textContent = "";
+  if (!info.on) {
+    box.append(el("div", { className: "card" },
+      el("h4", { textContent: "Sharing is off" }),
+      el("p", { className: "sub", textContent: "Start the app with --share to turn it on:" }),
+      el("div", { className: "share-url", textContent: "uv run echo-subbed --share" })));
+    return;
+  }
+  box.append(el("div", { className: "card" },
+      el("h4", { textContent: "1. Open this address" }),
+      el("div", { className: "share-url", textContent: info.url })),
+    el("div", { className: "card" },
+      el("h4", { textContent: "2. Enter this code" }),
+      el("div", { className: "code", textContent: info.code })),
+    el("p", { className: "hint", textContent: `${info.viewers} other ${info.viewers === 1 ? "browser is" : "browsers are"} watching now. `
+      + "Everyone must be on the same Wi-Fi or office network. The code changes each time the app starts. "
+      + "Subtitles travel over the local network unencrypted, so use this on a network you trust." }));
+}
+
 // models
 const KIND = { asr: "Speech recognition", mt: "Translation" };
 function renderModels() {
@@ -494,6 +529,7 @@ function onKey(e) {
   if (e.key === "Escape" && !settingsEl.hidden) { closeSettings(); return; }
   if (typing(e)) return;  // typing a term must not switch modes
   const key = e.key.toLowerCase();
+  if (viewer && !["f", "+", "=", "-"].includes(key)) return;  // viewers only watch
   const mode = { "0": "auto", a: "auto", "1": "zh", "2": "ja" }[key];
   if (mode) setMode(mode);
   else if (key === "v") toggleVoice();
