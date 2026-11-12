@@ -32,10 +32,36 @@ downloaded once and shared.
 - 16 GB of memory is comfortable. With 8 GB, close other apps first: the models
   use about 5 GB.
 - About 6 GB of free disk.
+- Speed depends on the chip, not only on memory: see
+  [How fast it is on which Mac](#how-fast-it-is-on-which-mac).
 - Internet for the first start only, to download the models (about 3.5 GB).
   After that it works offline.
 - Chrome or Edge, for the floating always-on-top subtitle window. Safari shows
   the page but cannot float it.
+
+### How fast it is on which Mac
+
+The aim is a translation within 2 seconds of the end of a sentence. Whether a
+Mac reaches that depends mostly on its chip. Two Macs have been measured:
+
+| Mac | Recognition model | Recognition | Translation |
+| --- | --- | --- | --- |
+| M4, 24 GB | Qwen3-ASR 1.7B (the default) | 1 to 1.7 s for both steps together | |
+| MacBook Air M2, 16 GB | Qwen3-ASR 1.7B (the default) | 1.0 to 5.8 s | 0.5 to 2.3 s |
+| MacBook Air M2, 16 GB | Qwen3-ASR 0.6B (the small one) | 0.55 to 1.05 s | 0.5 to 2.3 s |
+
+- **On an M1 or M2, use the small recognition model.** Press **S** in the page,
+  open **Models**, download **Qwen3-ASR 0.6B** (1 GB) and choose **Use**. The
+  default model is too slow there. The small model makes more mistakes in
+  Japanese (9.5% of characters wrong against 5.6% in this project's test) and
+  about the same in Chinese.
+- M1 and M3 have not been measured. Expect an M1 to behave like the M2 or
+  slower, and an M3 to fall between the M2 and the M4.
+- Memory on the M2: the default models together used 3.7 GB at their peak; the
+  small recognition model alone used 1.0 GB after loading.
+- The M2 figures come from one synthesised sentence of about 6 seconds per
+  language, on 2026-11-12, plugged in. The M4 figures come from 40 public clips
+  per language. Real meetings will differ.
 
 ## A. The app
 
@@ -218,7 +244,7 @@ and settings are left alone. Then delete the folder.
 | *No running app matches "zoom"* | Start Zoom or Teams first, then **Echo → Restart**. |
 | A message about *Screen & System Audio Recording* | See [Zoom or Teams audio](#zoom-or-teams-audio). |
 | The page does not open | Go to http://127.0.0.1:8765 yourself. If that fails, look at **Echo → Show log**. |
-| Subtitles are slow (3 s or more) | Low Power Mode slows the models: plug in, or turn it off in System Settings → Battery. |
+| Subtitles are slow (3 s or more) | On an M1 or M2, switch to the small recognition model: see [How fast it is on which Mac](#how-fast-it-is-on-which-mac). Low Power Mode also slows the models: plug in, or turn it off in System Settings → Battery. |
 | The app will not start at all | From Terminal, run `/Applications/Echo-subbed.app/Contents/MacOS/Echo-subbed --list-devices` and send the output, with the log, to whoever gave you the app. |
 
 ## Building the app

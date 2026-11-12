@@ -43,6 +43,33 @@ with English terms mixed in) and Japanese. Users: me (reads both) and my supervi
    `packaging/build_app.sh` (guide: docs/INSTALL.md); signed .app later. No Windows port.
 5. DONE, awaiting my test: any language pair, not only zh/ja (`--langs`).
 6. DONE, awaiting my test: pause-listening button; saved transcript (Zoom/Teams already have one).
+7. DONE: install guides say that speed depends on the chip, and what was measured
+   on which Mac (M4 24 GB, MacBook Air M2 16 GB).
+8. Language picker in the page: the user chooses the meeting's two languages.
+   Offer Japanese–English, Japanese–Traditional Chinese (Taiwan) and
+   Japanese–Simplified Chinese first (the pairs I can test). Simplified Chinese
+   becomes its own choice. Two languages per meeting, not three or more.
+9. Output choice in the page: subtitles only, or subtitles + voice.
+10. Model recommendation: an instant suggestion from the Mac's chip, memory and
+    the chosen languages, with the reason in plain words; plus a "Test on this Mac"
+    button that measures the real delay. Most colleagues have a MacBook Air M2, 16 GB.
+11. First-run setup screen (languages, output, microphone check, recommended
+    model, download) and page text in the reader's language (en, ja, zh-TW, zh-CN).
+12. Each reader picks what they read on their own device; join by QR code.
+13. Number check: flag a line when the digits in the original and the
+    translation disagree.
+14. Grey out low-confidence lines.
+15. Shared team terms file, so names are right on everyone's Mac.
+16. Polite register for Japanese output to customers (Hy-MT2 style prompt).
+17. Self-check screen and a "send log" button, so non-IT users can report
+    problems without Terminal.
+- Parked: Vietnamese (recognition and translation passed a smoke test, but the
+  text helpers split Vietnamese words and drop spaces when joining; needs its
+  own item and someone who can test it).
+- Parked: measure whether Traditional Chinese is more accurate when translated
+  to Simplified and converted, than when asked for directly (two samples said yes).
+- Parked: signing and notarizing the .app.
+- Plan for items 8–10: `~/.claude/plans/1-for-languages-let-s-tender-storm.md`.
 - Dropped for now: click-a-word-to-fix in the live page. Fixing needs someone who
   reads the source language; the terms list covers the need.
 

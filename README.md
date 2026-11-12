@@ -321,6 +321,10 @@ cannot run the app for real.
 - Tested mostly on recordings and synthesised speech; real meetings will differ.
 - **Numbers can be mistranslated.** In one test "three hundred thousand dollars" became
   三百萬美元 (three million). Check figures against the original line, which is why it is shown.
+- **Speed depends on the chip.** The 1 to 1.7 s per sentence was measured on an
+  M4. On a MacBook Air M2 the default recognition model took 1.0 to 5.8 s; the
+  small one (Qwen3-ASR 0.6B) took 0.55 to 1.05 s. Figures and advice are in
+  `docs/INSTALL.md`, "How fast it is on which Mac".
 - On battery with Low Power Mode on, a sentence takes about 3 s instead of 1 to 1.7 s.
 - A forced cut at 8 s can split a long sentence; joining repairs most of these.
 - Two complete sentences spoken within 2 s become one line.
