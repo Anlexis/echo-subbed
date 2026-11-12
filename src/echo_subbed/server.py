@@ -25,6 +25,7 @@ import numpy as np
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
+from . import paths
 from . import settings as st
 from .api import add_settings_routes
 from .channels import Router
@@ -41,8 +42,9 @@ STATIC = Path(__file__).parent / "static"
 Block = tuple[np.ndarray, float]  # audio, time.monotonic() when its last sample was captured
 PERMISSION_HELP = (
     "macOS blocked app-audio capture. Open System Settings → Privacy & Security → "
-    "Screen & System Audio Recording, allow the app you started this from "
-    "(Terminal or Visual Studio Code), then quit and reopen that app."
+    "Screen & System Audio Recording, allow "
+    + ("Echo-subbed, then quit and reopen it." if paths.frozen() else
+       "the app you started this from (Terminal or Visual Studio Code), then quit and reopen that app.")
 )
 
 
@@ -186,7 +188,7 @@ def merged(sources: dict[str, Iterator[Block]]) -> Iterator[tuple[str, np.ndarra
 class Config:
     asr: str = "mlx-community/Qwen3-ASR-1.7B-8bit"
     mt: str = "aidsoid/Hy-MT2-1.8B-MLX-4bit"
-    glossary: Path = Path("glossary.yaml")
+    glossary: Path = paths.data_dir() / "glossary.yaml"
     device: int | str | None = None
     file: str | None = None  # play a file as the mic channel
     app: str | None = None  # capture this app's audio as a second channel
@@ -200,7 +202,8 @@ class Config:
     voice_rate: int | None = None  # words per minute; None = the voice's normal pace
     half_duplex: bool = True  # ignore the mic while the tool is speaking
     merge_gap_s: float = 2.0  # speaker resumes within this long: extend the same line (0 = off)
-    timing_log: Path | None = Path("logs/timings.jsonl")
+    timing_log: Path | None = paths.data_dir() / "logs" / "timings.jsonl"
+    fetch_missing: bool = False  # download absent models before loading (the app's first start)
 
     @property
     def has_app(self) -> bool:
@@ -316,6 +319,15 @@ class Engine(threading.Thread):
                 detail = "A model is not on this Mac yet. Run once with --download while online."
             self.hub.emit(self._status(state="error", detail=detail))
 
+    def _fetch_missing(self) -> None:
+        def report(done_gb: float, total_gb: float) -> None:
+            self.hub.emit(self._status(
+                state="loading",
+                detail=f"Downloading models (first start only): {done_gb:.1f} of {total_gb:.1f} GB"))
+
+        st.fetch_missing([self.models["asr"], self.models["mt"], st.VAD_REPO], st.Downloads(),
+                         report, stopped=self.stop_event.is_set)
+
     def _load(self) -> tuple[dict, Interpreter]:
         from .asr import QwenAsr
         from .mt import HyMt
@@ -348,6 +360,10 @@ class Engine(threading.Thread):
         return sources
 
     def _run(self) -> None:
+        if self.cfg.fetch_missing:
+            self._fetch_missing()
+            if self.stop_event.is_set():
+                return
         vads, interpreter = self._load()
         hub = self.hub
         sources = self._sources()
@@ -531,7 +547,7 @@ def setup_models() -> None:
     """Fetch the default models once (the only step that needs the internet)."""
     from huggingface_hub import snapshot_download
 
-    for repo in (st.DEFAULTS["asr"], st.DEFAULTS["mt"], "mlx-community/silero-vad"):
+    for repo in (st.DEFAULTS["asr"], st.DEFAULTS["mt"], st.VAD_REPO):
         if st.is_downloaded(repo):
             print(f"  already here: {repo}")
             continue
@@ -540,10 +556,16 @@ def setup_models() -> None:
     print("Models are ready. From now on the app works without the internet.")
 
 
-def main() -> None:
-    import uvicorn
+def fetch_model(repo: str) -> None:
+    """Download one model and exit: what the .app runs as its own helper process."""
+    from huggingface_hub import snapshot_download
 
-    ap = argparse.ArgumentParser(description="Live Taiwan Mandarin <-> Japanese subtitles")
+    os.environ.pop("HF_HUB_OFFLINE", None)
+    snapshot_download(repo)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="echo-subbed", description="Live Taiwan Mandarin <-> Japanese subtitles")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--device", help="microphone name or number (see --list-devices)")
     ap.add_argument("--list-devices", action="store_true")
@@ -579,10 +601,47 @@ def main() -> None:
     ap.add_argument("--setup", action="store_true", help="download the default models, then exit")
     ap.add_argument("--download", action="store_true",
                     help="allow fetching missing models from Hugging Face (otherwise fully offline)")
-    args = ap.parse_args()
+    ap.add_argument("--fetch", metavar="REPO", help=argparse.SUPPRESS)  # the .app's download helper
+    return ap
+
+
+def run_one_shot(args) -> bool:
+    """Flags that do one thing and exit. True if one of them ran."""
+    if args.fetch:
+        fetch_model(args.fetch)
+        return True
     if args.setup:
         setup_models()
-        return
+        return True
+    if args.list_devices:
+        import sounddevice as sd
+
+        print(sd.query_devices())
+        print("\nOutputs for --speak:\n" + output_devices())
+        return True
+    if args.list_apps:
+        try:
+            for a in sorted(list_apps(), key=lambda a: str(a["name"]).lower()):
+                print(f'{a["pid"]:>7}  {a["name"]}')
+        except RuntimeError as exc:
+            raise SystemExit(PERMISSION_HELP if "TCC" in str(exc) else str(exc))
+        return True
+    return False
+
+
+@dataclass
+class Launch:
+    """Everything needed to serve: built by prepare(), run by main() or the menu-bar app."""
+    app: FastAPI
+    engine: Engine
+    host: str
+    port: int
+    url: str
+    share_url: str | None = None
+    code: str | None = None
+
+
+def prepare(ap: argparse.ArgumentParser, args, fetch_missing: bool = False) -> Launch:
     try:
         pair = parse_pair(args.langs)
     except ValueError as exc:
@@ -593,21 +652,6 @@ def main() -> None:
     if not args.download:
         # Never touch the network: use only models already on this Mac.
         os.environ.setdefault("HF_HUB_OFFLINE", "1")
-
-    if args.list_devices:
-        import sounddevice as sd
-
-        print(sd.query_devices())
-        print("\nOutputs for --speak:\n" + output_devices())
-        return
-    if args.list_apps:
-        try:
-            for a in sorted(list_apps(), key=lambda a: str(a["name"]).lower()):
-                print(f'{a["pid"]:>7}  {a["name"]}')
-        except RuntimeError as exc:
-            raise SystemExit(PERMISSION_HELP if "TCC" in str(exc) else str(exc))
-        return
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     device = int(args.device) if args.device and args.device.isdigit() else args.device
     saved = st.load_saved()
     models = {}
@@ -622,21 +666,34 @@ def main() -> None:
         asr=models["asr"], mt=models["mt"], glossary=args.glossary, device=device, file=args.file,
         app=args.app, app_file=args.app_file, pair=pair, mic_lang=args.mic_lang, app_lang=args.app_lang,
         echo_gate=not args.no_echo_gate, speak=speak, voices=voices, voice_rate=args.voice_rate,
-        half_duplex=not args.full_duplex, merge_gap_s=max(0.0, args.merge_gap)))
+        half_duplex=not args.full_duplex, merge_gap_s=max(0.0, args.merge_gap), fetch_missing=fetch_missing))
     url = f"http://127.0.0.1:{args.port}"
-    print(f"\n  Subtitles: {url}", flush=True)
     access, share_url = Access(), None
     if args.share:
         access = Access(new_code())
         share_url = f"http://{lan_address() or '<this Mac>'}:{args.port}"
-        print(f"  For others on this network: {share_url}   access code: {access.code}", flush=True)
+    return Launch(create_app(hub, engine, access, share_url), engine, "0.0.0.0" if args.share else "127.0.0.1",
+                  args.port, url, share_url, access.code)
+
+
+def main() -> None:
+    import uvicorn
+
+    ap = build_parser()
+    args = ap.parse_args()
+    if run_one_shot(args):
+        return
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    launch = prepare(ap, args)
+    print(f"\n  Subtitles: {launch.url}", flush=True)
+    if launch.share_url:
+        print(f"  For others on this network: {launch.share_url}   access code: {launch.code}", flush=True)
     print(flush=True)
     if args.open:
         import webbrowser
 
-        threading.Timer(1.5, webbrowser.open, [url]).start()
-    uvicorn.run(create_app(hub, engine, access, share_url), host="0.0.0.0" if args.share else "127.0.0.1",
-                port=args.port, log_level="warning")
+        threading.Timer(1.5, webbrowser.open, [launch.url]).start()
+    uvicorn.run(launch.app, host=launch.host, port=launch.port, log_level="warning")
 
 
 if __name__ == "__main__":

@@ -23,6 +23,7 @@ Read it before changing anything.
 | Terms and names list | Built; tested on synthesised speech only |
 | Settings panel (terms, voice, models, display) | Built; model download and voice preview untested |
 | Sharing: read-along over the network, installer for colleagues | Built; installer tested on a fresh copy on one Mac only |
+| Echo-subbed.app (double-click, no terminal; unsigned) | Built; see `docs/INSTALL.md` for what was and was not tested |
 | Pause button, downloadable transcript | Built; tested on recordings |
 | Other language pairs (`--langs`) | Built; only Chinese and Japanese are measured |
 
@@ -32,7 +33,7 @@ Read it before changing anything.
   with 24 GB; the target is an M3 MacBook Air or Pro.
 - [uv](https://docs.astral.sh/uv/) (`brew install uv`). It installs Python 3.12
   and every dependency.
-- About 4.5 GB of disk for the default models, and about 5 GB of free memory.
+- About 3.5 GB of disk for the default models, and about 5 GB of free memory.
 - Chrome or Edge for the floating window (Safari shows the page but cannot float it).
 - Optional: `ffmpeg` to play non-WAV recordings with `--file`; BlackHole to
   speak into a meeting.
@@ -43,7 +44,7 @@ Read it before changing anything.
 git clone git@github.com:Anlexis/echo-subbed.git
 cd echo-subbed
 uv sync
-uv run echo-subbed --download     # first run only: fetches the models (about 4.5 GB)
+uv run echo-subbed --download     # first run only: fetches the models (about 3.5 GB)
 ```
 
 Then open http://127.0.0.1:8765 and speak. Later runs need no network:
@@ -199,17 +200,22 @@ else: they cannot change modes, voice, models or terms.
 
 ### Installing it on a colleague's Mac
 
-They need an Apple Silicon Mac and this folder (as a GitHub collaborator, or as
-a zip you send them). Then, in Terminal, from the folder:
+There are two ways, both for Apple Silicon Macs. **`docs/INSTALL.md` is the
+full guide** to hand to colleagues: steps, permissions, updating, removing,
+troubleshooting.
 
-```bash
-zsh install.sh
-```
+| | Echo-subbed.app | `install.sh` |
+| --- | --- | --- |
+| They receive | One zip (about 150 MB) | This folder (GitHub access, or a zip of it) |
+| They do | Drag to Applications, approve it once in System Settings | Run `zsh install.sh` in Terminal |
+| Starts with | A double-click; an "Echo" item in the menu bar | Double-click `Echo-subbed.command` (a Terminal window) |
+| Options | Meeting audio and sharing from the menu | Every command-line flag |
+| Updating | Replace the app with a newer zip | `git pull`, then `zsh install.sh` again |
 
-It installs uv if missing, the packages and the models (about 4.5 GB), and
-creates **Echo-subbed.command**. Double-clicking that starts the app and opens
-the page. There is no signed `.app` yet, and no Windows version of the app
-itself; Windows colleagues can read along with `--share`.
+Build the app's zip with `zsh packaging/build_app.sh` (output in `dist/`). The
+app is not signed with an Apple developer certificate, so each Mac has to
+approve it once. There is no Windows version of the app itself; Windows
+colleagues can read along with `--share`.
 
 ## How it works
 
@@ -234,6 +240,8 @@ meeting app ┘   per channel   cutter    (Qwen3-ASR)   (Hy-MT2) └─ macOS vo
 | `server.py` | Command line, audio sources, the engine loop, the page and WebSocket |
 | `api.py`, `settings.py` | Settings endpoints; model list, downloads, voices, saved choices |
 | `sharing.py` | Access code, read-only viewers, the code-entry page |
+| `paths.py` | Where settings, terms and logs live (this folder, or the Library for the .app) |
+| `macapp.py` | Echo-subbed.app's entry: menu-bar item, first-start model download |
 | `transcript.py` | The session's lines, as Markdown or CSV |
 | `pipeline.py` | One sentence in, subtitle events out; joining; noise filters |
 | `segmenter.py`, `channels.py` | Sentence cutting from VAD output; several channels and the echo gate |
@@ -244,6 +252,8 @@ meeting app ┘   per channel   cutter    (Qwen3-ASR)   (Hy-MT2) └─ macOS vo
 | `static/index.html` | The whole page: subtitles, floating window, settings panel |
 | `bakeoff.py`, `samples.py` | Used by the scoring scripts in `scripts/` |
 
+`packaging/` holds the PyInstaller recipe and `build_app.sh` for Echo-subbed.app.
+
 Per-sentence timings print in the terminal and append to `logs/timings.jsonl`.
 "total" counts from the moment a sentence closed to its translation.
 
@@ -251,7 +261,7 @@ Per-sentence timings print in the terminal and append to `logs/timings.jsonl`.
 
 ```bash
 uv sync
-uv run pytest            # about 85 tests, about a second; needs no models, mic or network
+uv run pytest            # about 90 tests, about a second; needs no models, mic or network
 ```
 
 The tests cover everything that does not need audio hardware or a model:

@@ -38,8 +38,9 @@ with English terms mixed in) and Japanese. Users: me (reads both) and my supervi
    disk and memory allow, with size/speed/accuracy shown), voice picker (several
    voices per language), and the terms editor. The main reading surface is the
    floating window on a shared screen; keep it minimal and readable from a distance.
-4. DONE, awaiting my test (signed .app still open): sharing: one-command install + launcher for Mac colleagues; subtitle page
-   viewable by others on the office network; signed .app later. No Windows port.
+4. DONE, awaiting my test (signing + notarization still open): sharing: one-command install + launcher for Mac colleagues; subtitle page
+   viewable by others on the office network; unsigned Echo-subbed.app built with
+   `packaging/build_app.sh` (guide: docs/INSTALL.md); signed .app later. No Windows port.
 5. DONE, awaiting my test: any language pair, not only zh/ja (`--langs`).
 6. DONE, awaiting my test: pause-listening button; saved transcript (Zoom/Teams already have one).
 - Dropped for now: click-a-word-to-fix in the live page. Fixing needs someone who
