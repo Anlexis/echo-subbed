@@ -84,6 +84,7 @@
     padding: 3px 6px; margin-right: 8px; border-radius: 4px; color: var(--bg);
   }
   .tag.a { background: var(--zh); } .tag.b { background: var(--ja); }  /* first and second language of the pair */
+  .dst .tag { vertical-align: .6em; }  /* the translation is labelled too, so neither text is taken for the other language */
   .who { font-size: 12px; margin-right: 8px; vertical-align: .3em; letter-spacing: .03em; text-transform: uppercase; }
   .num { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
   .ms { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); opacity: .7; }
@@ -321,6 +322,7 @@ function addSource(e) {
 function addTranslation(e) {
   const row = list.querySelector("#s" + e.id); if (!row) return;
   const dst = row.querySelector(".dst"); dst.className = "dst"; dst.lang = htmlLang(e.lang); fill(dst, e.parts);
+  dst.prepend(tagFor(e.lang));
   row.querySelector(".ms")?.remove();
   row.querySelector(".src").append(el("span", { className: "ms", textContent: (e.total_ms / 1000).toFixed(1) + " s" }));
   row.scrollIntoView({ block: "end" });
