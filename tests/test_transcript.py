@@ -25,7 +25,7 @@ def test_transcript_keeps_the_final_version_of_each_line():
     t.remember(dst(9, "orphan"))  # ignored: no such line
     stamp = time.strftime("%H:%M:%S", time.localtime(1_800_000_000.0))
     assert t.rows({"app": "Zoom"}) == [
-        [stamp, "mic", "中文", "我們下週，要開會。", "来週、会議をします。"],
+        [stamp, "mic", "繁體中文", "我們下週，要開會。", "来週、会議をします。"],
         [stamp, "Zoom", "日本語", "はい | OK", ""],
     ]
     md = t.as_markdown({"app": "Zoom"})

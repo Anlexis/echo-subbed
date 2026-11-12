@@ -13,11 +13,12 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .languages import LANGUAGES
+from .languages import LANGUAGES, spoken
 
 SAMPLE_RATE = 16000
 LANG_NAMES = {code: lang.asr_name for code, lang in LANGUAGES.items()}
-_CODES = {name.lower(): code for code, name in LANG_NAMES.items()}
+# The recogniser names spoken languages: "Chinese" comes back as zh, whichever script is shown.
+_CODES = {name.lower(): code for code, name in LANG_NAMES.items() if spoken(code) == code}
 
 
 @dataclass

@@ -145,3 +145,20 @@ def test_near_miss_katakana_readings_are_corrected(tmp_path):
     assert g.correct("エージェンティック・スターです", "ja") == "Agentic Starです"
     assert g.correct("エージェントとスターバックスに行く", "ja") == "エージェントとスターバックスに行く"  # different words
     assert g.correct("コンピューターとソフトウェア", "ja") == "コンピューターとソフトウェア"
+
+
+def test_simplified_chinese_spelling_is_derived_unless_given():
+    from echo_subbed.glossary import Term
+
+    saito = Term("齊藤", zh="齊藤", ja="斉藤", aliases=("斎藤", "齋藤"))
+    assert saito.form("zhs") == "齐藤"  # derived from the Traditional spelling
+    assert Term("後藤", zh="後藤", ja="後藤", forms={"zhs": "后藤"}).form("zhs") == "后藤"  # spelled out
+    assert Term("GPU", zh="GPU", ja="GPU").form("zhs") == "GPU"
+    g = Glossary([saito])
+    # In a Simplified meeting every variant, in either script, becomes the Simplified spelling.
+    assert g.correct("斋藤先生和齋藤先生", "zhs") == "齐藤先生和齐藤先生"
+    assert g.correct("斉藤先生", "zhs") == "齐藤先生"  # the Japanese form the translator copied over
+    assert g.correct("齐藤さん", "ja") == "斉藤さん"  # and a Simplified name in Japanese text is fixed too
+    assert g.correct("齋藤先生", "zh") == "齊藤先生"  # Traditional meetings are unchanged
+    assert g.hotwords(pair=("zhs", "ja")) == ["齐藤", "斉藤"]
+    assert g.matches("斉藤さんが来ます", "ja", "zhs") == [("斉藤", "齐藤")]

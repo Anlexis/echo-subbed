@@ -45,7 +45,7 @@ with English terms mixed in) and Japanese. Users: me (reads both) and my supervi
 6. DONE, awaiting my test: pause-listening button; saved transcript (Zoom/Teams already have one).
 7. DONE: install guides say that speed depends on the chip, and what was measured
    on which Mac (M4 24 GB, MacBook Air M2 16 GB).
-8. Language picker in the page: the user chooses the meeting's two languages.
+8. DONE, awaiting my test: language picker in the page: the user chooses the meeting's two languages.
    Offer Japanese–English, Japanese–Traditional Chinese (Taiwan) and
    Japanese–Simplified Chinese first (the pairs I can test). Simplified Chinese
    becomes its own choice. Two languages per meeting, not three or more.

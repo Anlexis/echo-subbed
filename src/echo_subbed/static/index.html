@@ -18,6 +18,9 @@
     font-family: "Hiragino Sans", "PingFang TC", "Noto Sans CJK JP", system-ui, sans-serif;
     display: flex; flex-direction: column;
   }
+  /* Chinese lines use the glyph shapes of their own script, not the Japanese ones. */
+  :lang(zh-Hans) { font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", system-ui, sans-serif; }
+  :lang(zh-Hant) { font-family: "PingFang TC", "Noto Sans CJK TC", system-ui, sans-serif; }
   button, input, select { font: inherit; color: inherit; }
   button {
     font-size: 14px; color: var(--muted); background: transparent; white-space: nowrap;
@@ -103,9 +106,9 @@
   aside[hidden], .scrim[hidden] { display: none; }
   .panel-head { display: flex; align-items: center; gap: 12px; padding: 14px 20px 0; }
   .panel-head h2 { margin: 0; font-size: 18px; font-weight: 600; flex: 1; }
-  .tabs { display: flex; gap: 4px; padding: 12px 20px 0; border-bottom: 1px solid var(--line); }
+  .tabs { display: flex; gap: 2px; padding: 12px 20px 0; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
   .tabs button {
-    border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 12px; font-size: 15px;
+    border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 9px; font-size: 14.5px;
   }
   .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
   .tabpanel { flex: 1; overflow-y: auto; padding: 18px 20px 28px; }
@@ -123,6 +126,13 @@
   .note-err { color: var(--err); } .note-ok { color: var(--ok); }
   .bar { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
   .bar .grow { flex: 1; font-size: 13px; color: var(--muted); }
+
+  /* languages */
+  .pair { display: grid; grid-template-columns: 1fr auto; gap: 2px 14px; align-items: center; }
+  .pair.current { border-color: var(--accent); }
+  .pair .name { font-size: 19px; font-weight: 600; }
+  .pair .meta { font-size: 13px; color: var(--muted); }
+  .pair .actions { grid-row: 1 / 3; grid-column: 2; }
 
   /* terms */
   .term { display: grid; grid-template-columns: 1.1fr 1fr 1fr; gap: 10px 8px; }
@@ -176,7 +186,8 @@
     <button id="close-settings" aria-label="Close settings"><kbd>Esc</kbd>Close</button>
   </div>
   <div class="tabs" role="tablist">
-    <button role="tab" id="tab-terms" aria-controls="panel-terms" aria-selected="true">Terms &amp; names</button>
+    <button role="tab" id="tab-langs" aria-controls="panel-langs" aria-selected="true">Languages</button>
+    <button role="tab" id="tab-terms" aria-controls="panel-terms" aria-selected="false">Terms &amp; names</button>
     <button role="tab" id="tab-voice" aria-controls="panel-voice" aria-selected="false">Voice</button>
     <button role="tab" id="tab-models" aria-controls="panel-models" aria-selected="false">Models</button>
     <button role="tab" id="tab-display" aria-controls="panel-display" aria-selected="false">Display</button>
@@ -184,7 +195,14 @@
     <button role="tab" id="tab-transcript" aria-controls="panel-transcript" aria-selected="false">Transcript</button>
   </div>
 
-  <section class="tabpanel" id="panel-terms" role="tabpanel" aria-labelledby="tab-terms">
+  <section class="tabpanel" id="panel-langs" role="tabpanel" aria-labelledby="tab-langs">
+    <p class="lead">The two languages of this meeting. Either one can be spoken; the tool hears which, and shows the other.</p>
+    <div id="pairs"></div>
+    <p class="hint" id="pairs-state" aria-live="polite"></p>
+    <p class="hint">Traditional and Simplified Chinese are the same spoken language. The choice decides which characters you read, and which voice speaks. Changing takes a second or two and is remembered.</p>
+  </section>
+
+  <section class="tabpanel" id="panel-terms" role="tabpanel" aria-labelledby="tab-terms" hidden>
     <p class="lead">Product names and people's names the tool must get right. A change applies from the next sentence.</p>
     <div class="bar">
       <button class="primary" id="add-term">+ Add a term</button>
@@ -244,7 +262,10 @@ const LABEL = {
 let TAG = {}, SLOT = {}, pair = [];  // filled from the server: the meeting's two languages
 let ws, status = {};
 
-function tagFor(lang) { return el("span", { className: "tag " + (SLOT[lang] || "a"), textContent: TAG[lang] || lang }); }
+// Badge and lang attribute come for every language, so lines from an earlier pair keep theirs.
+function info(lang) { return (status.langs || {})[lang] || {}; }
+function htmlLang(lang) { return info(lang).html || lang; }
+function tagFor(lang) { return el("span", { className: "tag " + (SLOT[lang] || "a"), textContent: TAG[lang] || info(lang).tag || lang }); }
 function showPair(languages) {
   if (JSON.stringify(languages) === JSON.stringify(pair)) return;
   pair = languages; TAG = {}; SLOT = {};
@@ -271,7 +292,7 @@ function fill(node, parts) {
   for (const [text, isNumber] of parts) node.append(isNumber ? el("span", { className: "num", textContent: text }) : text);
 }
 function sourceContent(src, e) {
-  src.textContent = ""; src.lang = e.lang;
+  src.textContent = ""; src.lang = htmlLang(e.lang);
   src.append(tagFor(e.lang));
   const channels = status.channels || {};
   if (Object.keys(channels).length > 1 && channels[e.channel]) src.append(el("span", { className: "who", textContent: channels[e.channel].label }));
@@ -293,7 +314,7 @@ function addSource(e) {
 }
 function addTranslation(e) {
   const row = list.querySelector("#s" + e.id); if (!row) return;
-  const dst = row.querySelector(".dst"); dst.className = "dst"; dst.lang = e.lang; fill(dst, e.parts);
+  const dst = row.querySelector(".dst"); dst.className = "dst"; dst.lang = htmlLang(e.lang); fill(dst, e.parts);
   row.querySelector(".ms")?.remove();
   row.querySelector(".src").append(el("span", { className: "ms", textContent: (e.total_ms / 1000).toFixed(1) + " s" }));
   row.scrollIntoView({ block: "end" });
@@ -311,6 +332,7 @@ function showStatus() {
   voiceBtn.hidden = !voice.available;
   voiceBtn.setAttribute("aria-pressed", String(!!voice.on));
   voiceBtn.title = Object.entries(voice.devices || {}).map(([lang, dev]) => `${TAG[lang] || lang} → ${dev}`).join("\n");
+  if (settings && !settingsEl.hidden) renderPairs();
 }
 let viewer = false;
 function onEvent(e) {
@@ -379,7 +401,7 @@ async function loadSettings() {
     settings = await api("GET", "/api/settings");
   } catch (err) { $("terms-state").textContent = "Could not load settings: " + err.message; return; }
   if (!termsDirty && !settingsEl.querySelector("#terms input:focus")) renderTerms();
-  renderVoice(); renderModels(); renderShare(); renderTranscript();
+  renderPairs(); renderVoice(); renderModels(); renderShare(); renderTranscript();
   const busy = status.state === "loading" || Object.values(settings.models).some(k => k.options && k.options.some(o => o.download && "percent" in o.download));
   clearTimeout(poll);
   if (busy && !settingsEl.hidden) poll = setTimeout(loadSettings, 1500);
@@ -405,6 +427,31 @@ function selectTab(name) {
 }
 for (const tab of settingsEl.querySelectorAll('[role="tab"]')) tab.onclick = () => selectTab(tab.id.slice(4));
 
+// languages
+function renderPairs() {
+  const box = $("pairs"); box.textContent = "";
+  const now = pair.map(l => l.code).sort().join();  // from the live status, so it is right the moment it changes
+  const busy = status.state === "loading";
+  for (const p of settings.pairs || []) {
+    const current = p.codes.slice().sort().join() === now;
+    const card = el("div", { className: "card pair" + (current ? " current" : "") },
+      el("div", { className: "name", textContent: p.label }), el("div", { className: "meta", textContent: p.names }));
+    const actions = el("div", { className: "actions" });
+    if (current) actions.append(el("span", { className: "badge", textContent: "In use" }));
+    else {
+      const use = el("button", { className: "primary", textContent: "Use", disabled: busy });
+      use.onclick = () => {
+        $("pairs-state").className = "hint"; $("pairs-state").textContent = "";
+        api("POST", "/api/languages", { pair: p.codes }).catch(err => {
+          $("pairs-state").className = "hint note-err"; $("pairs-state").textContent = "Not changed: " + err.message;
+        });
+      };
+      actions.append(use);
+    }
+    card.append(actions); box.append(card);
+  }
+}
+
 // terms
 let termsDirty = false, saveTimer = null;
 function field(labelText, value, placeholder, extra = {}) {
@@ -420,7 +467,7 @@ function termCard(t) {
   card.dataset.other = JSON.stringify(t.other || {});  // spellings in languages outside this meeting's pair
   card.append(
     field("English name", t.term || "", "optional", { name: "term" }),
-    ...(settings.languages || pair).map(l => field(l.native, t[l.code] || "", "same as English", { name: l.code, lang: l.code })),
+    ...(settings.languages || pair).map(l => field(l.native, t[l.code] || "", "same as English", { name: l.code, lang: l.html || l.code })),
     el("div", { className: "last" },
       field("Gets mistaken for (separate with commas)", (t.sounds_like || []).join("、"), "optional", { name: "sounds_like" }),
       remove),

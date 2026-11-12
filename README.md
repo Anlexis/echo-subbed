@@ -26,6 +26,7 @@ Read it before changing anything.
 | Echo-subbed.app (double-click, no terminal; unsigned) | Built; see `docs/INSTALL.md` for what was and was not tested |
 | Pause button, downloadable transcript | Built; tested on recordings |
 | Other language pairs (`--langs`) | Built; only Chinese and Japanese are measured |
+| Choosing the two languages in the page; Simplified Chinese | Built; tested on synthesised speech only |
 
 ## Requirements
 
@@ -63,9 +64,9 @@ appears.
 
 | Key | Does |
 | --- | --- |
-| 0 | Auto-detect who is speaking into the mic (Chinese or Japanese) |
-| 1 | Lock the mic to a Chinese speaker (shows Japanese) |
-| 2 | Lock the mic to a Japanese speaker (shows Chinese) |
+| 0 | Auto-detect which of the meeting's two languages is spoken into the mic |
+| 1 | Lock the mic to the first language (shows the second) |
+| 2 | Lock the mic to the second language (shows the first) |
 | P | Pause or resume listening (for a private aside) |
 | F | Floating always-on-top subtitle window |
 | V | Voice on or off (when an output is set) |
@@ -120,6 +121,7 @@ uv run echo-subbed --app zoom --speak ja="AirPods" --speak zh="BlackHole 2ch"
 
 Press **S**. Choices are kept in `settings.json`; command-line flags win when given.
 
+- **Languages:** the meeting's two languages. See "Choosing the languages" below.
 - **Terms & names:** add, edit and remove entries; saved as you type.
 - **Voice:** per language, the output and the voice.
 - **Models:** switch between downloaded models, or download a larger one. Each
@@ -151,26 +153,42 @@ terms:
   (渡辺 → 渡邊). A name needs an entry only when it has look-alikes, such as
   斉藤 / 斎藤, which read differently in Chinese.
 
-### Other language pairs
+### Choosing the languages
+
+A meeting has two languages. Press **S** and open **Languages** to choose:
+
+- 繁體中文 ⇄ 日本語 (Traditional Chinese, Taiwan; the default)
+- 简体中文 ⇄ 日本語 (Simplified Chinese)
+- English ⇄ 日本語
+
+The change takes a second or two, needs no restart, and is remembered. The
+buttons, keys 1 and 2, voices and the terms editor follow the pair.
+
+Traditional and Simplified Chinese are the same spoken language: the
+recogniser cannot tell them apart, so the choice decides which characters are
+shown and which voice speaks. A term's Simplified spelling is its `zh` spelling
+converted, unless the entry gives its own (`zhs: 后藤`).
+
+Other pairs work from the command line and then appear in the list too:
 
 ```bash
-uv run echo-subbed --langs en,ja        # English and Japanese
+uv run echo-subbed --langs en,ja        # same as choosing it in the page
 uv run echo-subbed --langs zh,en --app zoom --app-lang en
 ```
 
-`--langs A,B` sets the meeting's two languages (default `zh,ja`). The buttons,
-keys 1 and 2, voices and the terms editor follow the pair. Known languages:
-`zh` (Traditional Chinese), `ja`, `en`, `ko`, `de`, `fr`, `es`; add more in
-`src/echo_subbed/languages.py`. Only Chinese and Japanese have been measured;
-English and Korean were tried on a few synthesised sentences, and German, French
-and Spanish have not been tried at all. A term can carry a spelling for any
-language (`ko: 경사 하강법`).
+`--langs A,B` wins over the page's saved choice. Known languages: `zh`
+(Traditional Chinese), `zhs` (Simplified Chinese), `ja`, `en`, `ko`, `de`,
+`fr`, `es`; add more in `src/echo_subbed/languages.py`. Only Traditional
+Chinese and Japanese have been measured; Simplified Chinese, English and Korean
+were tried on a few synthesised sentences, and German, French and Spanish have
+not been tried at all. A term can carry a spelling for any language
+(`ko: 경사 하강법`).
 
 ### Other options
 
 | Flag | Does |
 | --- | --- |
-| `--langs A,B` | The meeting's two languages (default `zh,ja`) |
+| `--langs A,B` | The meeting's two languages (default: the pair chosen in the page, else `zh,ja`) |
 | `--merge-gap SECONDS` | A speaker who resumes within this long extends the same line (default 2; 0 = off) |
 | `--asr`, `--mt` | Model ids from Hugging Face, overriding the settings panel |
 | `--file`, `--app-file` | Play a recording as the mic or app channel, for testing |
@@ -252,7 +270,7 @@ meeting app ┘   per channel   cutter    (Qwen3-ASR)   (Hy-MT2) └─ macOS vo
 | `pipeline.py` | One sentence in, subtitle events out; joining; noise filters |
 | `segmenter.py`, `channels.py` | Sentence cutting from VAD output; several channels and the echo gate |
 | `asr.py`, `mt.py` | Wrappers for Qwen3-ASR (mlx-audio) and Hy-MT2 (mlx-lm) |
-| `languages.py` | The known languages and what each model and macOS call them |
+| `languages.py` | The known languages, the pairs the page offers, and what each model and macOS call them |
 | `glossary.py`, `textnorm.py` | Terms list and corrections; script conversion, scoring, number highlighting |
 | `speech.py` | Speaking with `say`, half-duplex timing, holding speech until a line is final |
 | `static/index.html` | The whole page: subtitles, floating window, settings panel |
@@ -267,7 +285,7 @@ Per-sentence timings print in the terminal and append to `logs/timings.jsonl`.
 
 ```bash
 uv sync
-uv run pytest            # about 90 tests, about a second; needs no models, mic or network
+uv run pytest            # about 100 tests, about a second; needs no models, mic or network
 ```
 
 The tests cover everything that does not need audio hardware or a model:

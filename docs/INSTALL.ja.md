@@ -120,8 +120,10 @@ macOS 14 では、アプリを右クリックして **「開く」** を選び�
 **Meeting audio** や **Share** を切り替えると、アプリが再起動します。数秒
 かかります。選んだ内容は次回も引き継がれます。
 
-そのほか(音声、モデル、用語、文字サイズ、議事記録)は字幕ページの中に
-あります。**S** キーで設定が開きます。キーの一覧は `README.md` にあります。
+そのほかは字幕ページの中にあります。**S** キーで設定が開きます。会議で使う
+2 つの言語(日本語と、繁体字中国語・簡体字中国語・英語のいずれか)はここで
+選びます。音声、モデル、用語、文字サイズ、議事記録の設定もここです。キーの
+一覧は `README.md` にあります。
 
 ### Zoom や Teams の音声
 
@@ -165,12 +167,12 @@ macOS 14 では、アプリを右クリックして **「開く」** を選び�
 
 ### メニューにないオプション
 
-ほかの言語の組み合わせ、マイクの指定、翻訳音声を会議に流す機能などは、
+ページの一覧にない言語の組み合わせ、マイクの指定、翻訳音声を会議に流す機能などは、
 コマンドラインのオプションです。アプリはターミナルからすべてのオプションを
 受け付けます。
 
 ```bash
-/Applications/Echo-subbed.app/Contents/MacOS/Echo-subbed --langs en,ja
+/Applications/Echo-subbed.app/Contents/MacOS/Echo-subbed --langs en,ko
 /Applications/Echo-subbed.app/Contents/MacOS/Echo-subbed --list-devices
 ```
 

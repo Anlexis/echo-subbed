@@ -18,7 +18,8 @@ import yaml
 
 from . import paths
 from .glossary import Glossary, Term
-from .languages import DEFAULT_PAIR, LANGUAGES
+from .languages import DEFAULT_PAIR, LANGUAGES, spoken
+from .textnorm import to_script
 
 SETTINGS_FILE = paths.data_dir() / "settings.json"
 VAD_REPO = "mlx-community/silero-vad"
@@ -255,6 +256,7 @@ TERMS_HEADER = """\
 #   term:        the name as you'd write it in English (optional for people)
 #   zh:          how it is written in Chinese   (default: same as term)
 #   ja:          how it is written in Japanese  (default: same as term)
+#   zhs:         how it is written in Simplified Chinese (default: zh, converted)
 #   sounds_like: what it gets mistaken for, in any language. Whatever the
 #                recogniser writes from this list is corrected to zh / ja.
 #
@@ -283,8 +285,9 @@ def terms_to_rows(glossary: Glossary, pair: tuple[str, str] = DEFAULT_PAIR) -> l
         row = {"term": t.term if named else "", "sounds_like": list(t.aliases)}
         for code in pair:
             row[code] = "" if named and t.form(code) == t.term else t.form(code)
-        row["other"] = {code: t.form(code) for code in LANGUAGES
-                        if code not in pair and t.form(code) != t.term}
+        spelled = {"zh": t.zh, "ja": t.ja, **t.forms}  # what the entry itself says, not fallbacks
+        row["other"] = {code: text for code, text in spelled.items()
+                        if code not in pair and not (named and text == t.term)}
         rows.append(row)
     return rows
 
@@ -304,8 +307,10 @@ def rows_to_terms(rows: list[dict]) -> list[Term]:
         if isinstance(sounds, str):
             sounds = re.split(r"[,、，]", sounds)
         aliases = tuple(dict.fromkeys(s.strip() for s in sounds if str(s).strip()))
-        extra = {c: v for c, v in spell.items() if c not in ("zh", "ja") and v and v != base}
-        terms.append(Term(term=base, zh=spell["zh"] or base, ja=spell["ja"] or base, aliases=aliases, forms=extra))
+        zh = spell["zh"] or base
+        extra = {c: v for c, v in spell.items() if c not in ("zh", "ja") and v and v != base
+                 and not (spoken(c) == "zh" and v == to_script(zh, c))}  # derived from zh: not a spelling of its own
+        terms.append(Term(term=base, zh=zh, ja=spell["ja"] or base, aliases=aliases, forms=extra))
     return terms
 
 

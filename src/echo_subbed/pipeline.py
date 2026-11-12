@@ -18,8 +18,8 @@ from typing import Callable
 import numpy as np
 
 from .glossary import Glossary, GlossaryFile
-from .languages import DEFAULT_PAIR, LANGUAGES, other
-from .textnorm import jp_to_traditional, number_spans, to_simplified, to_traditional, tokens
+from .languages import DEFAULT_PAIR, LANGUAGES, member, other, spoken
+from .textnorm import jp_to_traditional, number_spans, to_script, to_simplified, tokens
 
 log = logging.getLogger("echo_subbed")
 
@@ -102,6 +102,11 @@ class Interpreter:
         self._next_id = 1
         self._open: dict[str, _Line] = {}
 
+    def reset(self) -> None:
+        """Forget the open lines, so the next sentence starts a new one. Needed
+        whenever the channels' clocks restart (pause, a change of languages)."""
+        self._open.clear()
+
     @property
     def glossary(self) -> Glossary:
         """The terms in force now (a GlossaryFile is re-read when it changes)."""
@@ -114,7 +119,7 @@ class Interpreter:
         """Recognise and translate one sentence, emitting 'source' then 'translation'.
 
         waited_ms: how long the sentence sat in the queue after it closed.
-        mode: "auto", "zh" or "ja" for this sentence (defaults to self.mode).
+        mode: "auto" or one of the pair's languages, for this sentence (defaults to self.mode).
         channel: which audio channel it came from ("mic" or "app").
         span: (speech start, speech end) in seconds on the channel's clock. With
             it, a sentence that follows the previous one closely extends that line
@@ -123,18 +128,20 @@ class Interpreter:
         mode = mode or self.mode  # read once: a key press mid-sentence applies to the next one
         glossary = self.glossary
         pair = self.pair
+        if mode != "auto":  # a lock left over from another pair means "detect"
+            mode = member(pair, mode) or "auto"
         hotwords = (glossary.hotwords(pair=pair) if mode == "auto" else glossary.hotwords(mode)) or None
         if mode == "auto":
             res = self.asr.transcribe(audio, pair=pair, hotwords=hotwords)
         else:
             res = self.asr.transcribe(audio, lang=mode, hotwords=hotwords)
-        lang = res.lang if res.lang in pair else pair[0]
+        lang = member(pair, res.lang) or pair[0]  # the recogniser says "zh" for either Chinese script
         target = other(pair, lang)
         certainty = getattr(res, "certainty", None)
         if is_noise(res.text, lang) or is_prompt_echo(res.text, hotwords) or is_unsure_blip(res.text, lang, certainty):
             log.info("dropped as noise (%s): %r", channel, res.text[:60])
             return
-        text = to_traditional(res.text) if lang == "zh" else res.text
+        text = to_script(res.text, lang)  # the recogniser writes Simplified; show the reader's script
         text = glossary.correct(text, lang)  # e.g. whichever さいとう it wrote -> the listed spelling
         seconds = len(audio) / SAMPLE_RATE
 
@@ -163,8 +170,10 @@ class Interpreter:
         })
         out = self.mt.translate(line.text, lang, target, glossary)
         shown = out.text
-        if target == "zh":
+        if spoken(target) == "zh":
             shown = jp_to_traditional(shown)  # names copied over in Japanese form: 渡辺 -> 渡邊
+            if target != "zh":
+                shown = to_script(shown, target)
         shown = glossary.correct(shown, target)
         total = waited_ms + res.ms + out.ms
         emit({

@@ -7,7 +7,7 @@ import threading
 from fastapi import FastAPI, HTTPException
 
 from . import settings as st
-from .languages import describe
+from .languages import describe, describe_pairs, parse_pair
 
 
 def add_settings_routes(app: FastAPI, engine, downloads: st.Downloads | None = None) -> None:
@@ -41,8 +41,19 @@ def add_settings_routes(app: FastAPI, engine, downloads: st.Downloads | None = N
             "voice": {"on": speaker.enabled, "outputs": st.output_names(), "languages": languages},
             "terms": st.terms_to_rows(current, engine.pair),
             "languages": describe(engine.pair),
+            "pairs": describe_pairs(engine.pair),
             "terms_error": glossary.error,
         }
+
+    @app.post("/api/languages")
+    def set_languages(body: dict) -> dict:
+        codes = body.get("pair")
+        try:
+            pair = parse_pair(",".join(codes))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(400, str(exc) if isinstance(exc, ValueError) else "give two languages")
+        engine.request_pair(pair)
+        return {"ok": True}
 
     @app.post("/api/models/use")
     def use_model(body: dict) -> dict:

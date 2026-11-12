@@ -335,7 +335,7 @@ footer { margin-top: 64px; padding-top: 20px; border-top: 1px solid var(--line);
   <tr><td><kbd>1</kbd> <kbd>2</kbd></td><td>マイクを 1 つの言語に固定</td></tr>
   <tr><td><kbd>P</kbd></td><td>聞き取りの一時停止・再開</td></tr>
   <tr><td><kbd>F</kbd></td><td>常に手前に表示するフローティングウインドウ</td></tr>
-  <tr><td><kbd>S</kbd></td><td>設定:用語と名前、音声、モデル、文字サイズ、議事記録</td></tr>
+  <tr><td><kbd>S</kbd></td><td>設定:会議で使う 2 つの言語、用語と名前、音声、モデル、文字サイズ、議事記録</td></tr>
   <tr><td><kbd>+</kbd> <kbd>−</kbd></td><td>文字サイズ</td></tr>
 </table></div>
 </section>
@@ -414,7 +414,7 @@ zsh install.sh</code></pre>
 <details><summary>「Screen &amp; System Audio Recording」についてのメッセージ(画面収録)</summary><div><p><a href="#meeting">Zoom や Teams の会議に字幕を付ける</a>の手順 3 を見てください。</p></div></details>
 <details><summary>ページが開かない</summary><div><p>ブラウザで <a href="http://127.0.0.1:8765">http://127.0.0.1:8765</a> を開いてください。それでも開かない場合は <span class="ui">Echo → Show log</span> を見てください。</p></div></details>
 <details><summary>アプリがまったく起動しない</summary><div><p>ターミナルで次を実行し、その出力とログを、アプリを渡してくれた人に送ってください。</p><pre><code>/Applications/Echo-subbed.app/Contents/MacOS/Echo-subbed --list-devices</code></pre></div></details>
-<details><summary>ほかの言語の組み合わせや、マイクの指定をしたい</summary><div><p>コマンドラインのオプションです。アプリはターミナルから受け付けます。</p><pre><code>/Applications/Echo-subbed.app/Contents/MacOS/Echo-subbed --langs en,ja
+<details><summary>ほかの言語の組み合わせや、マイクの指定をしたい</summary><div><p>日本語と、繁体字中国語・簡体字中国語・英語の組み合わせは、ページで選べます。<kbd>S</kbd> キーを押して <span class="ui">Languages</span> を開いてください。それ以外の組み合わせとマイクの指定は、コマンドラインのオプションです。アプリはターミナルから受け付けます。</p><pre><code>/Applications/Echo-subbed.app/Contents/MacOS/Echo-subbed --langs en,ko
 /Applications/Echo-subbed.app/Contents/MacOS/Echo-subbed --list-devices</code></pre></div></details>
 </section>
 

@@ -2,7 +2,8 @@ import numpy as np
 import pytest
 
 from echo_subbed.asr import AsrResult, lang_code
-from echo_subbed.languages import LANGUAGES, describe, other, parse_pair
+from echo_subbed.languages import (DEFAULT_PAIR, LANGUAGES, OFFERED_PAIRS, choose_pair, describe,
+                                   describe_pairs, member, other, parse_pair, spoken)
 from echo_subbed.mt import MtResult, build_prompt
 from echo_subbed.pipeline import Interpreter, is_noise, join_pieces
 from echo_subbed.textnorm import tokens
@@ -23,8 +24,9 @@ def test_every_language_is_fully_described():
     for code, lang in LANGUAGES.items():
         assert lang.code == code and all([lang.name, lang.native, lang.tag, lang.asr_name, lang.mt_zh,
                                            lang.mt_en, lang.voice_locale, lang.voice, lang.comma, lang.sample])
-        assert lang_code(lang.asr_name) == code  # the recogniser's name maps back to our code
-    assert len({lang.asr_name for lang in LANGUAGES.values()}) == len(LANGUAGES)
+        assert lang_code(lang.asr_name) == spoken(code)  # the recogniser's name maps back to the spoken language
+    heard = {spoken(code) for code in LANGUAGES}
+    assert len({LANGUAGES[code].asr_name for code in heard}) == len(heard)  # one name per spoken language
 
 
 def test_prompt_is_chinese_with_chinese_in_the_pair_and_english_otherwise():
@@ -75,3 +77,93 @@ def test_interpreter_works_for_another_pair():
     interp.asr = Asr("Bonjour.", "fr")
     interp.handle(AUDIO, events.append)
     assert events[-2]["lang"] == "en"
+
+
+# ---- Simplified Chinese, and choosing the pair ---------------------------------
+
+def test_simplified_chinese_is_a_written_form_of_the_same_spoken_language():
+    assert spoken("zhs") == "zh" and spoken("zh") == "zh" and spoken("ja") == "ja"
+    assert member(("zhs", "ja"), "zh") == "zhs" and member(("zh", "ja"), "zh") == "zh"
+    assert member(("en", "ja"), "zh") is None and member(("en", "ja"), "klingon") is None
+    with pytest.raises(ValueError, match="same spoken language"):
+        parse_pair("zh,zhs")
+    assert [d["html"] for d in describe(("zhs", "ja"))] == ["zh-Hans", "ja"]
+    assert describe(("zh", "en"))[0]["html"] == "zh-Hant"
+    assert lang_code("Chinese") == "zh"  # the recogniser cannot tell the scripts apart
+
+
+def test_the_pair_comes_from_the_flag_then_the_saved_choice_then_the_default():
+    assert choose_pair("en,ja", "zhs,ja") == ("en", "ja")
+    assert choose_pair(None, "zhs,ja") == ("zhs", "ja")
+    assert choose_pair(None, None) == DEFAULT_PAIR
+    # a damaged settings file must not stop the app (it has no console to say why)
+    assert choose_pair(None, "zh,zhs") == DEFAULT_PAIR and choose_pair(None, ["en"]) == DEFAULT_PAIR
+    with pytest.raises(ValueError):
+        choose_pair("zh,xx", "en,ja")  # a bad flag is the user's to fix
+
+
+def test_the_picker_lists_the_offered_pairs_and_marks_the_current_one():
+    pairs = describe_pairs(("ja", "zhs"))  # order does not matter for "current"
+    assert [p["codes"] for p in pairs] == [list(p) for p in OFFERED_PAIRS]
+    assert [p["current"] for p in pairs] == [False, True, False]
+    assert pairs[1]["label"] == "简体中文 ⇄ 日本語"
+    extra = describe_pairs(("en", "ko"))  # set with --langs: shown, so the page is never without a current pair
+    assert extra[-1]["codes"] == ["en", "ko"] and extra[-1]["current"] and len(extra) == len(OFFERED_PAIRS) + 1
+
+
+def test_prompt_for_simplified_chinese_is_chinese_and_names_plain_chinese():
+    assert build_prompt("こんにちは", "zhs", src="ja").startswith("将以下文本翻译为中文")
+    assert build_prompt("你好", "ja", src="zhs").startswith("将以下文本翻译为日语")
+
+
+class FixedMt:
+    """A translator that answers with a fixed sentence, whatever the input."""
+
+    def __init__(self, text):
+        self.text, self.calls = text, []
+
+    def translate(self, text, src, tgt, glossary=None):
+        self.calls.append((text, src, tgt))
+        return MtResult(self.text, ms=300.0, tokens=5)
+
+
+def test_simplified_meeting_keeps_simplified_and_traditional_meeting_keeps_traditional():
+    # The recogniser writes Simplified and says "zh", whichever script the meeting reads.
+    said = "这个软件下个月要升级。"
+    events = []
+    asr, mt = Asr(said, "zh"), FixedMt("来月アップグレードします。")
+    Interpreter(asr, mt, pair=("zhs", "ja")).handle(AUDIO, events.append)
+    assert asr.calls == [{"lang": None, "pair": ("zhs", "ja")}]
+    assert events[0]["lang"] == "zhs" and events[0]["text"] == said  # stays Simplified
+    assert mt.calls == [(said, "zhs", "ja")] and events[1]["lang"] == "ja"
+
+    events = []
+    Interpreter(Asr(said, "zh"), FixedMt("x"), pair=("zh", "ja")).handle(AUDIO, events.append)
+    assert events[0]["lang"] == "zh" and events[0]["text"] == "這個軟件下個月要升級。"  # as before
+
+    # Into Chinese: a name the translator copied in Japanese form is written in the reader's script.
+    for pair, shown in ((("zhs", "ja"), "渡边先生下周来。"), (("zh", "ja"), "渡邊先生下週來。")):
+        events = []
+        mt = FixedMt("渡辺先生下週來。" if pair[0] == "zh" else "渡辺先生下周来。")
+        Interpreter(Asr("渡辺さんは来週来ます。", "ja"), mt, pair=pair).handle(AUDIO, events.append)
+        assert events[1]["lang"] == pair[0] and events[1]["text"] == shown
+
+
+def test_a_lock_left_from_another_pair_means_detect():
+    asr, events = Asr("Hello.", "en"), []
+    interp = Interpreter(asr, Mt(), pair=("en", "ja"))
+    interp.handle(AUDIO, events.append, mode="zh")  # a key press that raced a change of languages
+    assert asr.calls == [{"lang": None, "pair": ("en", "ja")}]
+    interp = Interpreter(Asr("你好。", "zh"), Mt(), pair=("zhs", "ja"))
+    interp.handle(AUDIO, events.append, mode="zh")  # "zh" means the Chinese side of this meeting
+    assert interp.asr.calls == [{"lang": "zhs", "pair": None}]
+
+
+def test_reset_starts_a_new_line_after_the_clocks_restart():
+    events = []
+    interp = Interpreter(Asr("我們下週開會。", "zh"), Mt())
+    interp.handle(AUDIO, events.append, span=(600.0, 602.0))
+    interp.reset()  # pause or change of languages: the channel clock starts again at 0
+    interp.handle(AUDIO, events.append, span=(1.0, 3.0))
+    assert [e["id"] for e in events if e["type"] == "source"] == [1, 2]  # not glued onto line 1
+    assert not events[-1]["revised"]

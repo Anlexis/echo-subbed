@@ -186,3 +186,84 @@ def test_settings_api(tmp_path, monkeypatch):
     assert client.post("/api/voice", json={"lang": "en", "voice": "Samantha"}).status_code == 400  # not in this meeting's pair
     assert client.post("/api/voice", json={"lang": "ja", "device": "Unplugged"}).status_code == 400
     assert client.post("/api/voice/preview", json={"lang": "ja", "voice": "Samantha"}).status_code == 400
+
+
+def test_names_keep_every_spelling_when_edited_under_another_pair(tmp_path):
+    """Autosave rewrites every entry, so an edit under English-Japanese must not
+    lose the Chinese spelling of a name (it used to become the Japanese one)."""
+    path = tmp_path / "glossary.yaml"
+    path.write_text("terms:\n  - zh: 齊藤\n    ja: 斉藤\n    sounds_like: [斎藤]\n  - term: Agentic Star\n", encoding="utf-8")
+    for pair in (("en", "ja"), ("zhs", "ja"), ("zh", "ja")):
+        rows = st.terms_to_rows(Glossary.load(path), pair)
+        st.save_terms(path, rows)  # what the editor does on any change
+        saito, star = Glossary.load(path).terms
+        assert (saito.zh, saito.ja, saito.aliases) == ("齊藤", "斉藤", ("斎藤",)), pair
+        assert saito.forms == {} and (star.term, star.zh, star.ja) == ("Agentic Star",) * 3, pair
+    assert "zhs:" not in path.read_text(encoding="utf-8").split("terms:")[1]  # derived, so not written out
+
+
+def test_simplified_column_shows_the_derived_spelling_and_keeps_a_different_one(tmp_path):
+    path = tmp_path / "glossary.yaml"
+    path.write_text("terms:\n  - zh: 齊藤\n    ja: 斉藤\n", encoding="utf-8")
+    rows = st.terms_to_rows(Glossary.load(path), ("zhs", "ja"))
+    assert rows == [{"term": "", "zhs": "齐藤", "ja": "斉藤", "sounds_like": [], "other": {"zh": "齊藤"}}]
+    rows[0]["zhs"] = "斋藤"  # the user wants another character here
+    st.save_terms(path, rows)
+    saito = Glossary.load(path).terms[0]
+    assert (saito.zh, saito.form("zhs"), saito.ja) == ("齊藤", "斋藤", "斉藤")
+    assert "zhs: 斋藤" in path.read_text(encoding="utf-8")
+
+
+def test_languages_api_and_engine_switch(tmp_path, monkeypatch):
+    from echo_subbed.pipeline import Interpreter
+    from echo_subbed.server import Config, Engine, Hub
+    from test_languages import AUDIO, Asr, Mt
+
+    saved = {"speak": {"ja": "AirPods", "zh": "BlackHole 2ch", "en": "MacBook Air Speakers"}}
+    monkeypatch.setattr(st, "load_saved", lambda *a, **k: dict(saved))
+    monkeypatch.setattr(st, "save_choice", lambda key, value, *a, **k: saved.__setitem__(key, value))
+    monkeypatch.setattr(st, "installed_voices", lambda: {code: [] for code in st.VOICE_LOCALES})
+    monkeypatch.setattr(st, "output_names", lambda: [])
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
+
+    hub, events = Hub(), []
+    hub.emit = events.append
+    engine = Engine(hub, Config(glossary=tmp_path / "glossary.yaml", timing_log=None, app="zoom",
+                                speak={"ja": "AirPods", "zh": "BlackHole 2ch"}))
+    engine.modes["mic"] = "zh"  # locked to the Chinese speaker
+    interpreter = Interpreter(Asr("你好。", "zh"), Mt(), pair=engine.pair)
+    interpreter.handle(AUDIO, lambda e: None, span=(1.0, 2.0))
+
+    app = FastAPI()
+    add_settings_routes(app, engine, st.Downloads(runner=lambda *a, **k: None))
+    client = TestClient(app)
+    listed = client.get("/api/settings").json()["pairs"]
+    assert [p["label"] for p in listed if p["current"]] == ["繁體中文 ⇄ 日本語"]
+    assert client.post("/api/languages", json={"pair": ["zh", "zhs"]}).status_code == 400
+    assert client.post("/api/languages", json={"pair": ["xx", "ja"]}).status_code == 400
+    assert client.post("/api/languages", json={}).status_code == 400
+    assert not engine._wanted  # nothing was asked of the engine
+
+    # Nothing to do: no change, no reset.
+    assert engine._apply_requests(interpreter) is False
+
+    assert client.post("/api/languages", json={"pair": ["en", "ja"]}).status_code == 200
+    assert engine.pair == ("zh", "ja")  # not yet: the engine thread applies it between sentences
+    assert engine._apply_requests(interpreter) is True
+    assert engine.pair == interpreter.pair == ("en", "ja")
+    assert engine.modes == {"mic": "auto", "app": "en"}  # the zh lock is gone; the app speaks the first language
+    assert engine.speaker.devices == {"ja": "AirPods", "en": "MacBook Air Speakers"}  # Chinese output dropped
+    assert saved["langs"] == "en,ja"
+    assert [e["state"] for e in events] == ["loading", "listening"]
+    assert [l["code"] for l in events[-1]["pair"]] == ["en", "ja"] and events[-1]["langs"]["zhs"]["html"] == "zh-Hans"
+    assert interpreter.asr.calls[-1] == {"lang": "en", "pair": None}  # warmed up in the new pair
+
+    # Traditional -> Simplified keeps a lock on "the Chinese side", and works while paused.
+    engine.request_pair(("zh", "ja")); engine._apply_requests(interpreter)
+    engine.modes["mic"] = "zh"
+    engine.paused = True
+    engine.request_pair(("zhs", "ja"))
+    assert engine._apply_requests(interpreter) is True
+    assert engine.modes == {"mic": "zhs", "app": "zhs"} and events[-1]["state"] == "paused"
+    assert engine.speaker.devices == {"ja": "AirPods"}  # no Simplified output was ever chosen
+    assert [p["current"] for p in client.get("/api/settings").json()["pairs"]] == [False, True, False]

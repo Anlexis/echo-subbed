@@ -113,8 +113,10 @@ Click **Echo** in the menu bar.
 Changing **Meeting audio** or **Share** restarts the app, which takes a few
 seconds. The choice is remembered.
 
-Everything else (voices, models, terms, text size, transcript) is in the page:
-press **S** for settings. The keys are listed in `README.md`.
+Everything else is in the page: press **S** for settings. That is where you
+choose the meeting's two languages (Japanese with Traditional Chinese,
+Simplified Chinese or English), and set voices, models, terms, text size and
+the transcript. The keys are listed in `README.md`.
 
 ### Zoom or Teams audio
 
@@ -156,11 +158,11 @@ Microphone.
 
 ### Options the menu does not have
 
-Other language pairs, a specific microphone, speaking into a meeting and the
-rest are command-line options. The app accepts all of them from Terminal:
+A language pair that is not in the page's list, a specific microphone, speaking
+into a meeting and the rest are command-line options. The app accepts all of them from Terminal:
 
 ```bash
-/Applications/Echo-subbed.app/Contents/MacOS/Echo-subbed --langs en,ja
+/Applications/Echo-subbed.app/Contents/MacOS/Echo-subbed --langs en,ko
 /Applications/Echo-subbed.app/Contents/MacOS/Echo-subbed --list-devices
 ```
 

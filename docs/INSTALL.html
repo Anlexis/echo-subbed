@@ -334,7 +334,7 @@ footer { margin-top: 64px; padding-top: 20px; border-top: 1px solid var(--line);
   <tr><td><kbd>1</kbd> <kbd>2</kbd></td><td>Lock the microphone to one language</td></tr>
   <tr><td><kbd>P</kbd></td><td>Pause or resume listening</td></tr>
   <tr><td><kbd>F</kbd></td><td>Floating always-on-top window</td></tr>
-  <tr><td><kbd>S</kbd></td><td>Settings: terms and names, voice, models, text size, transcript</td></tr>
+  <tr><td><kbd>S</kbd></td><td>Settings: the meeting’s two languages, terms and names, voice, models, text size, transcript</td></tr>
   <tr><td><kbd>+</kbd> <kbd>−</kbd></td><td>Text size</td></tr>
 </table></div>
 </section>
@@ -413,7 +413,7 @@ zsh install.sh</code></pre>
 <details><summary>A message about “Screen &amp; System Audio Recording”</summary><div><p>See <a href="#meeting">Subtitle a Zoom or Teams meeting</a>, step 3.</p></div></details>
 <details><summary>The page does not open</summary><div><p>Go to <a href="http://127.0.0.1:8765">http://127.0.0.1:8765</a> yourself. If that fails, look at <span class="ui">Echo → Show log</span>.</p></div></details>
 <details><summary>The app will not start at all</summary><div><p>Run this in Terminal and send the output, with the log, to whoever gave you the app:</p><pre><code>/Applications/Echo-subbed.app/Contents/MacOS/Echo-subbed --list-devices</code></pre></div></details>
-<details><summary>I need another language pair or a specific microphone</summary><div><p>These are command-line options. The app accepts them from Terminal:</p><pre><code>/Applications/Echo-subbed.app/Contents/MacOS/Echo-subbed --langs en,ja
+<details><summary>I need another language pair or a specific microphone</summary><div><p>Japanese with Traditional Chinese, Simplified Chinese or English is chosen in the page: press <kbd>S</kbd> and open <span class="ui">Languages</span>. Other pairs and a specific microphone are command-line options. The app accepts them from Terminal:</p><pre><code>/Applications/Echo-subbed.app/Contents/MacOS/Echo-subbed --langs en,ko
 /Applications/Echo-subbed.app/Contents/MacOS/Echo-subbed --list-devices</code></pre></div></details>
 </section>
 
