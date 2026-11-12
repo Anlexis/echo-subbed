@@ -55,8 +55,10 @@ LANGUAGES: dict[str, Language] = {
     )
 }
 DEFAULT_PAIR = ("zh", "ja")
-# The pairs the page offers. Any other pair still works with --langs.
-OFFERED_PAIRS = [("zh", "ja"), ("zhs", "ja"), ("en", "ja")]
+# The languages the page's picker lists; the user picks any two. Others still work with --langs.
+OFFERED = ("ja", "en", "zh", "zhs")
+# Combinations someone has actually tried. The picker says so when a choice is not among them.
+TRIED_PAIRS = [("zh", "ja"), ("zhs", "ja"), ("en", "ja")]
 
 
 def spoken(code: str | None) -> str | None:
@@ -116,11 +118,25 @@ def describe(pair: tuple[str, str]) -> list[dict]:
             for c in pair]
 
 
-def describe_pairs(current: tuple[str, str]) -> list[dict]:
-    """For the language picker: the offered pairs, plus the current one if it is another."""
-    pairs = list(OFFERED_PAIRS)
-    if not any(set(p) == set(current) for p in pairs):
-        pairs.append(tuple(current))  # chosen with --langs
-    return [{"codes": list(p), "label": " ⇄ ".join(LANGUAGES[c].native for c in p),
-             "names": " and ".join(LANGUAGES[c].name for c in p), "current": set(p) == set(current)}
-            for p in pairs]
+def pair_problem(a: str, b: str) -> str | None:
+    """Why these two cannot be a meeting's languages, in words for the user; None if they can."""
+    try:
+        parse_pair(f"{a},{b}")
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+def describe_picker(current: tuple[str, str]) -> dict:
+    """For the language picker: the languages to list, and which combinations have been tried.
+
+    A language chosen with --langs that the page does not normally list is listed too,
+    so the picker can always show the pair in use.
+    """
+    codes = [*OFFERED, *(c for c in current if c not in OFFERED)]
+    return {
+        "languages": [{"code": c, "native": LANGUAGES[c].native, "name": LANGUAGES[c].name,
+                       "spoken": spoken(c)} for c in codes],
+        "current": list(current),
+        "tried": [list(p) for p in TRIED_PAIRS],
+    }

@@ -2,8 +2,8 @@ import numpy as np
 import pytest
 
 from echo_subbed.asr import AsrResult, lang_code
-from echo_subbed.languages import (DEFAULT_PAIR, LANGUAGES, OFFERED_PAIRS, choose_pair, describe,
-                                   describe_pairs, member, other, parse_pair, spoken)
+from echo_subbed.languages import (DEFAULT_PAIR, LANGUAGES, OFFERED, TRIED_PAIRS, choose_pair, describe,
+                                   describe_picker, member, other, pair_problem, parse_pair, spoken)
 from echo_subbed.mt import MtResult, build_prompt
 from echo_subbed.pipeline import Interpreter, is_noise, join_pieces
 from echo_subbed.textnorm import tokens
@@ -102,13 +102,20 @@ def test_the_pair_comes_from_the_flag_then_the_saved_choice_then_the_default():
         choose_pair("zh,xx", "en,ja")  # a bad flag is the user's to fix
 
 
-def test_the_picker_lists_the_offered_pairs_and_marks_the_current_one():
-    pairs = describe_pairs(("ja", "zhs"))  # order does not matter for "current"
-    assert [p["codes"] for p in pairs] == [list(p) for p in OFFERED_PAIRS]
-    assert [p["current"] for p in pairs] == [False, True, False]
-    assert pairs[1]["label"] == "简体中文 ⇄ 日本語"
-    extra = describe_pairs(("en", "ko"))  # set with --langs: shown, so the page is never without a current pair
-    assert extra[-1]["codes"] == ["en", "ko"] and extra[-1]["current"] and len(extra) == len(OFFERED_PAIRS) + 1
+def test_the_picker_lists_languages_not_pairs():
+    picker = describe_picker(("zhs", "ja"))
+    assert [l["code"] for l in picker["languages"]] == list(OFFERED)  # any two of these can be chosen
+    assert picker["current"] == ["zhs", "ja"] and picker["tried"] == [list(p) for p in TRIED_PAIRS]
+    by_code = {l["code"]: l for l in picker["languages"]}
+    assert by_code["zhs"]["native"] == "简体中文" and by_code["zhs"]["spoken"] == by_code["zh"]["spoken"] == "zh"
+    # a language set with --langs is listed too, so the picker can always show the pair in use
+    assert [l["code"] for l in describe_picker(("en", "ko"))["languages"]] == [*OFFERED, "ko"]
+    # every two different spoken languages on the list can be a meeting; the rest say why not
+    for a in OFFERED:
+        for b in OFFERED:
+            problem = pair_problem(a, b)
+            assert (problem is None) == (spoken(a) != spoken(b)), (a, b)
+    assert "same spoken language" in pair_problem("zh", "zhs") and "two different" in pair_problem("ja", "ja")
 
 
 def test_prompt_for_simplified_chinese_is_chinese_and_names_plain_chinese():

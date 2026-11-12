@@ -45,10 +45,12 @@ with English terms mixed in) and Japanese. Users: me (reads both) and my supervi
 6. DONE, awaiting my test: pause-listening button; saved transcript (Zoom/Teams already have one).
 7. DONE: install guides say that speed depends on the chip, and what was measured
    on which Mac (M4 24 GB, MacBook Air M2 16 GB).
-8. DONE, awaiting my test: language picker in the page: the user chooses the meeting's two languages.
-   Offer Japanese–English, Japanese–Traditional Chinese (Taiwan) and
-   Japanese–Simplified Chinese first (the pairs I can test). Simplified Chinese
-   becomes its own choice. Two languages per meeting, not three or more.
+8. DONE, awaiting my test: language picker in the page: the user picks the
+   meeting's two languages from two lists (not from a list of pairs, which
+   would grow too long as languages are added). Listed: Japanese, English,
+   Traditional Chinese (Taiwan), Simplified Chinese. I can test Japanese with
+   each of the other three; other combinations are marked "not tried yet".
+   Simplified Chinese is its own choice. Two languages per meeting, not three or more.
 9. Output choice in the page: subtitles only, or subtitles + voice.
 10. Model recommendation: an instant suggestion from the Mac's chip, memory and
     the chosen languages, with the reason in plain words; plus a "Test on this Mac"

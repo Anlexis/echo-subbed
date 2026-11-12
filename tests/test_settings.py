@@ -237,8 +237,7 @@ def test_languages_api_and_engine_switch(tmp_path, monkeypatch):
     app = FastAPI()
     add_settings_routes(app, engine, st.Downloads(runner=lambda *a, **k: None))
     client = TestClient(app)
-    listed = client.get("/api/settings").json()["pairs"]
-    assert [p["label"] for p in listed if p["current"]] == ["繁體中文 ⇄ 日本語"]
+    assert client.get("/api/settings").json()["picker"]["current"] == ["zh", "ja"]
     assert client.post("/api/languages", json={"pair": ["zh", "zhs"]}).status_code == 400
     assert client.post("/api/languages", json={"pair": ["xx", "ja"]}).status_code == 400
     assert client.post("/api/languages", json={}).status_code == 400
@@ -266,4 +265,10 @@ def test_languages_api_and_engine_switch(tmp_path, monkeypatch):
     assert engine._apply_requests(interpreter) is True
     assert engine.modes == {"mic": "zhs", "app": "zhs"} and events[-1]["state"] == "paused"
     assert engine.speaker.devices == {"ja": "AirPods"}  # no Simplified output was ever chosen
-    assert [p["current"] for p in client.get("/api/settings").json()["pairs"]] == [False, True, False]
+    assert client.get("/api/settings").json()["picker"]["current"] == ["zhs", "ja"]
+    # any two listed languages can be chosen, in the order given: here English first, Chinese second
+    assert client.post("/api/languages", json={"pair": ["en", "zh"]}).status_code == 200
+    engine.paused = False
+    engine._apply_requests(interpreter)
+    assert engine.pair == ("en", "zh") and saved["langs"] == "en,zh"
+    assert engine.modes == {"mic": "zh", "app": "zh"}  # locks on the Chinese side follow it into the new pair

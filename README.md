@@ -155,21 +155,25 @@ terms:
 
 ### Choosing the languages
 
-A meeting has two languages. Press **S** and open **Languages** to choose:
-
-- 繁體中文 ⇄ 日本語 (Traditional Chinese, Taiwan; the default)
-- 简体中文 ⇄ 日本語 (Simplified Chinese)
-- English ⇄ 日本語
+A meeting has two languages. Press **S**, open **Languages**, pick
+**Language 1** and **Language 2** from the lists, and press **Use these**. The
+lists hold Japanese, English, Traditional Chinese (Taiwan) and Simplified
+Chinese; the default is Traditional Chinese with Japanese.
 
 The change takes a second or two, needs no restart, and is remembered. The
-buttons, keys 1 and 2, voices and the terms editor follow the pair.
+buttons, keys 1 and 2, voices and the terms editor follow the pair. Language 1
+is key 1, and is the language a meeting app (Zoom, Teams) is taken to speak.
+
+Japanese with each of the other three has been tried. For any other
+combination the page says it has not been tried yet. To list another language,
+add its code to `OFFERED` in `src/echo_subbed/languages.py`.
 
 Traditional and Simplified Chinese are the same spoken language: the
 recogniser cannot tell them apart, so the choice decides which characters are
 shown and which voice speaks. A term's Simplified spelling is its `zh` spelling
 converted, unless the entry gives its own (`zhs: 后藤`).
 
-Other pairs work from the command line and then appear in the list too:
+Languages that are not on the lists work from the command line, and then appear on them:
 
 ```bash
 uv run echo-subbed --langs en,ja        # same as choosing it in the page
@@ -270,7 +274,7 @@ meeting app ┘   per channel   cutter    (Qwen3-ASR)   (Hy-MT2) └─ macOS vo
 | `pipeline.py` | One sentence in, subtitle events out; joining; noise filters |
 | `segmenter.py`, `channels.py` | Sentence cutting from VAD output; several channels and the echo gate |
 | `asr.py`, `mt.py` | Wrappers for Qwen3-ASR (mlx-audio) and Hy-MT2 (mlx-lm) |
-| `languages.py` | The known languages, the pairs the page offers, and what each model and macOS call them |
+| `languages.py` | The known languages, the ones the page lists, and what each model and macOS call them |
 | `glossary.py`, `textnorm.py` | Terms list and corrections; script conversion, scoring, number highlighting |
 | `speech.py` | Speaking with `say`, half-duplex timing, holding speech until a line is final |
 | `static/index.html` | The whole page: subtitles, floating window, settings panel |

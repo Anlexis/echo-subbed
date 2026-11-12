@@ -7,7 +7,7 @@ import threading
 from fastapi import FastAPI, HTTPException
 
 from . import settings as st
-from .languages import describe, describe_pairs, parse_pair
+from .languages import describe, describe_picker, parse_pair
 
 
 def add_settings_routes(app: FastAPI, engine, downloads: st.Downloads | None = None) -> None:
@@ -41,7 +41,7 @@ def add_settings_routes(app: FastAPI, engine, downloads: st.Downloads | None = N
             "voice": {"on": speaker.enabled, "outputs": st.output_names(), "languages": languages},
             "terms": st.terms_to_rows(current, engine.pair),
             "languages": describe(engine.pair),
-            "pairs": describe_pairs(engine.pair),
+            "picker": describe_picker(engine.pair),
             "terms_error": glossary.error,
         }
 

@@ -114,8 +114,8 @@ Changing **Meeting audio** or **Share** restarts the app, which takes a few
 seconds. The choice is remembered.
 
 Everything else is in the page: press **S** for settings. That is where you
-choose the meeting's two languages (Japanese with Traditional Chinese,
-Simplified Chinese or English), and set voices, models, terms, text size and
+choose the meeting's two languages (any two of Japanese, English, Traditional
+Chinese and Simplified Chinese), and set voices, models, terms, text size and
 the transcript. The keys are listed in `README.md`.
 
 ### Zoom or Teams audio
@@ -158,7 +158,7 @@ Microphone.
 
 ### Options the menu does not have
 
-A language pair that is not in the page's list, a specific microphone, speaking
+A language that is not on the page's lists, a specific microphone, speaking
 into a meeting and the rest are command-line options. The app accepts all of them from Terminal:
 
 ```bash

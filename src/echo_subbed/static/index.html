@@ -128,11 +128,12 @@
   .bar .grow { flex: 1; font-size: 13px; color: var(--muted); }
 
   /* languages */
-  .pair { display: grid; grid-template-columns: 1fr auto; gap: 2px 14px; align-items: center; }
-  .pair.current { border-color: var(--accent); }
-  .pair .name { font-size: 19px; font-weight: 600; }
-  .pair .meta { font-size: 13px; color: var(--muted); }
-  .pair .actions { grid-row: 1 / 3; grid-column: 2; }
+  .now { display: flex; align-items: baseline; gap: 10px; border-color: var(--accent); }
+  .now .name { font-size: 19px; font-weight: 600; flex: 1; }
+  .pick { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 10px; }
+  .pick button { grid-column: 1 / -1; justify-self: end; }
+  .pick select { font-size: 16px; padding: 9px 10px; }
+  @media (max-width: 560px) { .pick { grid-template-columns: 1fr; } }
 
   /* terms */
   .term { display: grid; grid-template-columns: 1.1fr 1fr 1fr; gap: 10px 8px; }
@@ -197,9 +198,14 @@
 
   <section class="tabpanel" id="panel-langs" role="tabpanel" aria-labelledby="tab-langs">
     <p class="lead">The two languages of this meeting. Either one can be spoken; the tool hears which, and shows the other.</p>
-    <div id="pairs"></div>
+    <div class="card now"><span class="name" id="pair-now"></span><span class="badge">In use</span></div>
+    <div class="card pick">
+      <div><label for="lang-a">Language 1 <kbd>1</kbd></label><select id="lang-a"></select></div>
+      <div><label for="lang-b">Language 2 <kbd>2</kbd></label><select id="lang-b"></select></div>
+      <button class="primary" id="use-langs" disabled>Use these</button>
+    </div>
     <p class="hint" id="pairs-state" aria-live="polite"></p>
-    <p class="hint">Traditional and Simplified Chinese are the same spoken language. The choice decides which characters you read, and which voice speaks. Changing takes a second or two and is remembered.</p>
+    <p class="hint">Changing takes a second or two and is remembered. Traditional and Simplified Chinese are the same spoken language: the choice decides which characters you read and which voice speaks. With Zoom or Teams audio, the meeting app is taken to speak language 1.</p>
   </section>
 
   <section class="tabpanel" id="panel-terms" role="tabpanel" aria-labelledby="tab-terms" hidden>
@@ -428,29 +434,39 @@ function selectTab(name) {
 for (const tab of settingsEl.querySelectorAll('[role="tab"]')) tab.onclick = () => selectTab(tab.id.slice(4));
 
 // languages
+let pickerShows = null;  // the pair the two lists were last set to
 function renderPairs() {
-  const box = $("pairs"); box.textContent = "";
-  const now = pair.map(l => l.code).sort().join();  // from the live status, so it is right the moment it changes
-  const busy = status.state === "loading";
-  for (const p of settings.pairs || []) {
-    const current = p.codes.slice().sort().join() === now;
-    const card = el("div", { className: "card pair" + (current ? " current" : "") },
-      el("div", { className: "name", textContent: p.label }), el("div", { className: "meta", textContent: p.names }));
-    const actions = el("div", { className: "actions" });
-    if (current) actions.append(el("span", { className: "badge", textContent: "In use" }));
-    else {
-      const use = el("button", { className: "primary", textContent: "Use", disabled: busy });
-      use.onclick = () => {
-        $("pairs-state").className = "hint"; $("pairs-state").textContent = "";
-        api("POST", "/api/languages", { pair: p.codes }).catch(err => {
-          $("pairs-state").className = "hint note-err"; $("pairs-state").textContent = "Not changed: " + err.message;
-        });
-      };
-      actions.append(use);
+  const picker = settings.picker; if (!picker) return;
+  const a = $("lang-a"), b = $("lang-b"), use = $("use-langs"), note = $("pairs-state");
+  const byCode = Object.fromEntries(picker.languages.map(l => [l.code, l]));
+  const current = pair.map(l => l.code);  // from the live status, so it is right the moment it changes
+  $("pair-now").textContent = pair.map(l => l.native).join(" ⇄ ");
+  if (a.options.length !== picker.languages.length) {
+    for (const select of [a, b]) {
+      select.textContent = "";
+      for (const l of picker.languages) select.append(option(l.code, l.native === l.name ? l.name : `${l.native} · ${l.name}`, false));
     }
-    card.append(actions); box.append(card);
+    pickerShows = null;
   }
+  if (pickerShows !== current.join() && current.length === 2) {  // only when the pair in use changes: never undo a half-made choice
+    a.value = current[0]; b.value = current[1]; pickerShows = current.join();
+  }
+  const la = byCode[a.value], lb = byCode[b.value];
+  const same = a.value === current[0] && b.value === current[1];
+  let problem = "";
+  if (la && lb && la.code === lb.code) problem = "Choose two different languages.";
+  else if (la && lb && la.spoken === lb.spoken) problem = `${la.name} and ${lb.name} are the same spoken language. Choose one of them.`;
+  const tried = picker.tried.some(p => p.slice().sort().join() === [a.value, b.value].sort().join());
+  note.className = "hint" + (problem ? " note-err" : "");
+  note.textContent = problem || (same || tried ? "" : "This combination has not been tried yet. It should work; check the first lines carefully.");
+  use.disabled = same || !!problem || status.state === "loading";
 }
+for (const id of ["lang-a", "lang-b"]) $(id).onchange = renderPairs;
+$("use-langs").onclick = () => {
+  api("POST", "/api/languages", { pair: [$("lang-a").value, $("lang-b").value] }).catch(err => {
+    $("pairs-state").className = "hint note-err"; $("pairs-state").textContent = "Not changed: " + err.message;
+  });
+};
 
 // terms
 let termsDirty = false, saveTimer = null;
