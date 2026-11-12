@@ -202,7 +202,8 @@ else: they cannot change modes, voice, models or terms.
 
 There are two ways, both for Apple Silicon Macs. **`docs/INSTALL.md` is the
 full guide** to hand to colleagues: steps, permissions, updating, removing,
-troubleshooting.
+troubleshooting. `docs/INSTALL.ja.md` is the same guide in Japanese; keep the
+two in step when either changes.
 
 | | Echo-subbed.app | `install.sh` |
 | --- | --- | --- |

@@ -1,5 +1,7 @@
 # Installing Echo-subbed
 
+English | [日本語](INSTALL.ja.md)
+
 Echo-subbed shows live subtitles and translations for a meeting. It runs
 entirely on your Mac: no audio or text is sent anywhere.
 
