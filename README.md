@@ -202,8 +202,13 @@ else: they cannot change modes, voice, models or terms.
 
 There are two ways, both for Apple Silicon Macs. **`docs/INSTALL.md` is the
 full guide** to hand to colleagues: steps, permissions, updating, removing,
-troubleshooting. `docs/INSTALL.ja.md` is the same guide in Japanese; keep the
-two in step when either changes.
+troubleshooting. `docs/INSTALL.ja.md` is the same guide in Japanese.
+
+`docs/INSTALL.html` and `docs/INSTALL.ja.html` are the same guides as single
+web pages that are easier to read: open one in a browser, or send the file. Each
+is self-contained (no internet needed) and shows only the steps for the chosen
+way of installing. The pages leave out the section on building the app. When
+the guide changes, update all four files.
 
 | | Echo-subbed.app | `install.sh` |
 | --- | --- | --- |
