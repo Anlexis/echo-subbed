@@ -10,6 +10,8 @@ from pathlib import Path
 
 from rapidfuzz.distance import Levenshtein
 
+from .languages import spoken
+
 # One token per CJK character (Han, kana), one token per Latin/digit run.
 _TOKEN = re.compile(
     r"[a-z0-9\u00c0-\u024f]+(?:'[a-z]+)?"  # a Latin word, accents included
@@ -39,6 +41,18 @@ def to_simplified(text: str) -> str:
     return _converter("t2s").convert(text)
 
 
+def to_script(text: str, lang: str, phrases: bool = False) -> str:
+    """Write Chinese in the script of `lang`: Traditional for zh, Simplified for zhs.
+
+    Text in any other language is returned unchanged.
+    """
+    if lang == "zh":
+        return to_traditional(text, phrases)
+    if spoken(lang) == "zh":
+        return to_simplified(text)
+    return text
+
+
 def tokens(text: str, lang: str) -> list[str]:
     """Scoring tokens: punctuation and spacing dropped, case and width folded.
 
@@ -47,7 +61,7 @@ def tokens(text: str, lang: str) -> list[str]:
     the recognition error rate.
     """
     text = unicodedata.normalize("NFKC", text).lower()
-    if lang == "zh":
+    if spoken(lang) == "zh":
         text = to_simplified(text)
     return _TOKEN.findall(text)
 

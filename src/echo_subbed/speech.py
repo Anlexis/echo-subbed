@@ -14,7 +14,7 @@ import time
 from collections import deque
 from typing import Callable
 
-from .languages import LANGUAGES
+from .languages import LANGUAGES, member
 
 log = logging.getLogger("echo_subbed")
 
@@ -95,8 +95,9 @@ class Speaker(threading.Thread):
     def run(self) -> None:
         while True:
             text, lang = self._queue.get()
-            if self.enabled and lang in self.devices:  # the output may have been switched off meanwhile
-                self.speak_now(text, lang)
+            device = self.devices.get(lang)  # read once: the output may be switched off meanwhile
+            if self.enabled and device:
+                self.speak_now(text, lang, device=device)
 
     def active_at(self, t: float) -> bool:
         """Was the tool speaking at time t (or within tail_s after it stopped)?"""
@@ -116,8 +117,9 @@ def per_language(values: list[str] | None, langs: tuple[str, ...]) -> dict[str, 
     specific: dict[str, str] = {}
     for value in values or []:
         lang, sep, rest = value.partition("=")
-        if sep and lang in langs:
-            specific[lang] = rest
+        code = member(langs, lang) if sep else None  # zh= also means Simplified in a zhs meeting
+        if code:
+            specific[code] = rest
         else:
             out = {code: value for code in langs}
     return {**out, **specific}

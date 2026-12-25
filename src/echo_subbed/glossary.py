@@ -17,9 +17,8 @@ from pathlib import Path
 import yaml
 from rapidfuzz.distance import Levenshtein
 
-from .textnorm import to_traditional
-
-from .languages import LANGUAGES
+from .languages import DEFAULT_PAIR, LANGUAGES, spoken
+from .textnorm import to_script
 
 KANA_MIN = 5  # shorter katakana words are too easy to confuse
 KANA_SIMILARITY = 0.8  # e.g. one or two characters off in a 10-character name
@@ -40,10 +39,15 @@ class Term:
             return self.zh
         if lang == "ja":
             return self.ja
-        return self.forms.get(lang, self.term)
+        if lang in self.forms:
+            return self.forms[lang]
+        if spoken(lang) == "zh":  # Simplified, unless the entry spells it out: the zh form converted
+            return to_script(self.zh, lang)
+        return self.term
 
     def all_forms(self) -> set[str]:
-        return {self.term, self.zh, self.ja, *self.forms.values()}
+        chinese = {self.form(code) for code in LANGUAGES if spoken(code) == "zh"}
+        return {self.term, self.zh, self.ja, *self.forms.values(), *chinese}
 
 
 def _pattern(variant: str) -> str:
@@ -82,7 +86,7 @@ class Glossary:
             )
         return cls(terms)
 
-    def hotwords(self, lang: str | None = None, pair: tuple[str, str] = ("zh", "ja")) -> list[str]:
+    def hotwords(self, lang: str | None = None, pair: tuple[str, str] = DEFAULT_PAIR) -> list[str]:
         """Correct spellings to bias ASR toward. lang=None covers both languages of the pair.
 
         Sounds-like variants are left out on purpose: they are the wrong spellings.
@@ -111,8 +115,8 @@ class Glossary:
             for t in self.terms:
                 target = t.form(lang)
                 variants = {*t.all_forms(), *t.aliases}
-                if lang == "zh":
-                    variants |= {to_traditional(v) for v in variants}
+                if spoken(lang) == "zh":  # also catch a variant written in this language's script
+                    variants |= {to_script(v, lang) for v in variants}
                 for v in variants:
                     if len(v) > 1:
                         rules.setdefault(v, target)

@@ -10,17 +10,19 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import threading
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import yaml
 
+from . import paths
 from .glossary import Glossary, Term
-from .languages import DEFAULT_PAIR, LANGUAGES
+from .languages import DEFAULT_PAIR, LANGUAGES, spoken
+from .textnorm import to_script
 
-SETTINGS_FILE = Path("settings.json")
+SETTINGS_FILE = paths.data_dir() / "settings.json"
+VAD_REPO = "mlx-community/silero-vad"
 REPO_ID = re.compile(r"[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*")
 VOICE_LOCALES = {code: lang.voice_locale for code, lang in LANGUAGES.items()}
 LANGUAGE_NAMES = {code: lang.name for code, lang in LANGUAGES.items()}
@@ -101,7 +103,7 @@ def downloaded_bytes(repo: str) -> int:
 
 
 class Downloads:
-    """Fetches models with the `hf` tool in the background, one process each.
+    """Fetches models in the background, one process each (see paths.fetch_command).
 
     The app itself stays offline; only a download the user starts goes online.
     """
@@ -120,9 +122,8 @@ class Downloads:
                 return
             self._failed.pop(repo, None)
             env = {k: v for k, v in os.environ.items() if k != "HF_HUB_OFFLINE"}
-            hf = Path(sys.executable).parent / "hf"
             self._procs[repo] = self._runner(
-                [str(hf), "download", repo], env=env,
+                paths.fetch_command(repo), env=env,
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
 
     def cancel(self, repo: str) -> None:
@@ -145,6 +146,35 @@ class Downloads:
                 return {"error": self._failed[repo]} if repo in self._failed else None
         total = max(size_gb * 1e9, 1)
         return {"percent": min(99, int(100 * downloaded_bytes(repo) / total))}
+
+
+def fetch_missing(repos: list[str], downloads: Downloads, report=lambda done_gb, total_gb: None,
+                  sleep=None, stopped=lambda: False) -> None:
+    """Download whichever of `repos` is not on this Mac, one after another.
+
+    Used on the app's first start. Raises RuntimeError with a line a person can
+    act on if a download fails.
+    """
+    import time
+
+    sleep = sleep or time.sleep
+    missing = [r for r in repos if not is_downloaded(r)]
+    sizes = {o.id: o.size_gb for options in MODELS.values() for o in options}
+    total = sum(sizes.get(r, 0.01) for r in missing)
+    for repo in missing:
+        downloads.start(repo)
+        while True:
+            state = downloads.state(repo, sizes.get(repo, 0.01))
+            if state is None:  # the process ended cleanly
+                break
+            if "error" in state:
+                raise RuntimeError(f"Could not download {repo.split('/')[-1]}. Check the internet "
+                                   f"connection and start again. ({state['error']})")
+            if stopped():
+                downloads.cancel(repo)
+                return
+            report(min(total, sum(downloaded_bytes(r) for r in missing) / 1e9), total)
+            sleep(1.0)
 
 
 def model_listing(current: dict[str, str], downloads: Downloads) -> dict:
@@ -226,6 +256,7 @@ TERMS_HEADER = """\
 #   term:        the name as you'd write it in English (optional for people)
 #   zh:          how it is written in Chinese   (default: same as term)
 #   ja:          how it is written in Japanese  (default: same as term)
+#   zhs:         how it is written in Simplified Chinese (default: zh, converted)
 #   sounds_like: what it gets mistaken for, in any language. Whatever the
 #                recogniser writes from this list is corrected to zh / ja.
 #
@@ -254,8 +285,9 @@ def terms_to_rows(glossary: Glossary, pair: tuple[str, str] = DEFAULT_PAIR) -> l
         row = {"term": t.term if named else "", "sounds_like": list(t.aliases)}
         for code in pair:
             row[code] = "" if named and t.form(code) == t.term else t.form(code)
-        row["other"] = {code: t.form(code) for code in LANGUAGES
-                        if code not in pair and t.form(code) != t.term}
+        spelled = {"zh": t.zh, "ja": t.ja, **t.forms}  # what the entry itself says, not fallbacks
+        row["other"] = {code: text for code, text in spelled.items()
+                        if code not in pair and not (named and text == t.term)}
         rows.append(row)
     return rows
 
@@ -275,8 +307,10 @@ def rows_to_terms(rows: list[dict]) -> list[Term]:
         if isinstance(sounds, str):
             sounds = re.split(r"[,、，]", sounds)
         aliases = tuple(dict.fromkeys(s.strip() for s in sounds if str(s).strip()))
-        extra = {c: v for c, v in spell.items() if c not in ("zh", "ja") and v and v != base}
-        terms.append(Term(term=base, zh=spell["zh"] or base, ja=spell["ja"] or base, aliases=aliases, forms=extra))
+        zh = spell["zh"] or base
+        extra = {c: v for c, v in spell.items() if c not in ("zh", "ja") and v and v != base
+                 and not (spoken(c) == "zh" and v == to_script(zh, c))}  # derived from zh: not a spelling of its own
+        terms.append(Term(term=base, zh=zh, ja=spell["ja"] or base, aliases=aliases, forms=extra))
     return terms
 
 

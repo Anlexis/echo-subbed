@@ -66,3 +66,20 @@ def test_per_language_options():
     assert per_language(["ja=AirPods"], langs) == {"ja": "AirPods"}
     assert per_language(["zh=BlackHole 2ch", "AirPods"], langs) == {"zh": "BlackHole 2ch", "ja": "AirPods"}
     assert per_language(["ko=AirPods"], langs) == {"zh": "ko=AirPods", "ja": "ko=AirPods"}  # unknown code: a device name
+    # In a Simplified Chinese meeting, zh= still means "the Chinese side".
+    assert per_language(["zh=BlackHole 2ch"], ("zhs", "ja")) == {"zhs": "BlackHole 2ch"}
+
+
+def test_an_output_switched_off_while_a_sentence_waits_does_not_stop_the_speaker():
+    import time
+
+    calls = []
+    sp = Speaker({"ja": "AirPods", "zh": "BlackHole 2ch"}, run=lambda cmd, check=False: calls.append(cmd))
+    sp.say("こんにちは", "ja")
+    sp.devices = {"zh": "BlackHole 2ch"}  # the meeting's languages changed before it was spoken
+    sp.start()
+    sp._queue.put(("你好", "zh"))
+    deadline = time.monotonic() + 2
+    while not calls and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert calls == [["say", "-v", "Meijia", "-a", "BlackHole 2ch", "你好"]]  # skipped the first, still alive

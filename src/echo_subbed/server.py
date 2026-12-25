@@ -3,8 +3,8 @@
 In person:  uv run echo-subbed                 then open http://127.0.0.1:8765
 Meetings:   uv run echo-subbed --app zoom      (mic + the app's audio, as two channels)
 Voice:      add --speak DEVICE, or --speak ja=DEVICE --speak zh=DEVICE (see --list-devices)
-Keys in the page: 0 = auto-detect, 1 = Chinese speaker, 2 = Japanese speaker (mic),
-F = floating always-on-top window, V = voice on/off.
+Keys in the page: 0 = auto-detect, 1 / 2 = lock the mic to one of the two languages,
+F = floating always-on-top window, V = voice on/off, S = settings (languages, terms, models).
 """
 
 from __future__ import annotations
@@ -25,11 +25,12 @@ import numpy as np
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
+from . import paths
 from . import settings as st
 from .api import add_settings_routes
 from .channels import Router
 from .glossary import GlossaryFile
-from .languages import DEFAULT_PAIR, LANGUAGES, describe, parse_pair
+from .languages import DEFAULT_PAIR, LANGUAGES, choose_pair, describe, member
 from .pipeline import Interpreter
 from .segmenter import FRAME, SAMPLE_RATE
 from .sharing import COOKIE, JOIN_PAGE, Access, lan_address, new_code
@@ -37,12 +38,15 @@ from .speech import HeldSpeech, Speaker, output_devices, per_language
 from .transcript import Transcript
 
 log = logging.getLogger("echo_subbed")
+# Badge and lang attribute for every language: lines from an earlier pair stay on screen.
+LANGS = {code: {"tag": lang.tag, "html": lang.html or code} for code, lang in LANGUAGES.items()}
 STATIC = Path(__file__).parent / "static"
 Block = tuple[np.ndarray, float]  # audio, time.monotonic() when its last sample was captured
 PERMISSION_HELP = (
     "macOS blocked app-audio capture. Open System Settings → Privacy & Security → "
-    "Screen & System Audio Recording, allow the app you started this from "
-    "(Terminal or Visual Studio Code), then quit and reopen that app."
+    "Screen & System Audio Recording, allow "
+    + ("Echo-subbed, then quit and reopen it." if paths.frozen() else
+       "the app you started this from (Terminal or Visual Studio Code), then quit and reopen that app.")
 )
 
 
@@ -186,7 +190,7 @@ def merged(sources: dict[str, Iterator[Block]]) -> Iterator[tuple[str, np.ndarra
 class Config:
     asr: str = "mlx-community/Qwen3-ASR-1.7B-8bit"
     mt: str = "aidsoid/Hy-MT2-1.8B-MLX-4bit"
-    glossary: Path = Path("glossary.yaml")
+    glossary: Path = paths.data_dir() / "glossary.yaml"
     device: int | str | None = None
     file: str | None = None  # play a file as the mic channel
     app: str | None = None  # capture this app's audio as a second channel
@@ -200,7 +204,8 @@ class Config:
     voice_rate: int | None = None  # words per minute; None = the voice's normal pace
     half_duplex: bool = True  # ignore the mic while the tool is speaking
     merge_gap_s: float = 2.0  # speaker resumes within this long: extend the same line (0 = off)
-    timing_log: Path | None = Path("logs/timings.jsonl")
+    timing_log: Path | None = paths.data_dir() / "logs" / "timings.jsonl"
+    fetch_missing: bool = False  # download absent models before loading (the app's first start)
 
     @property
     def has_app(self) -> bool:
@@ -224,7 +229,7 @@ class Engine(threading.Thread):
         self.speaker = Speaker(cfg.speak, cfg.voices, cfg.voice_rate)
         self.glossary_file = GlossaryFile(cfg.glossary)  # re-read whenever the file is saved
         self.models = {"asr": cfg.asr, "mt": cfg.mt}  # what is loaded now
-        self._wanted: dict[str, str] = {}  # model changes asked for from the page
+        self._wanted: dict = {}  # changes asked for from the page: "asr"/"mt" model ids, "pair"
         self._lock = threading.Lock()
 
     def _status(self, **extra) -> dict:
@@ -232,7 +237,7 @@ class Engine(threading.Thread):
         voice = {"available": self.speaker.available, "on": self.speaker.enabled,
                  "devices": self.speaker.devices}
         return {"type": "status", "mode": self.modes["mic"], "channels": channels, "voice": voice,
-                "paused": self.paused, "pair": describe(self.pair), **extra}
+                "paused": self.paused, "pair": describe(self.pair), "langs": LANGS, **extra}
 
     def set_paused(self, on: bool) -> None:
         """Stop or resume listening. The engine loop notices on its next block of audio."""
@@ -262,17 +267,36 @@ class Engine(threading.Thread):
         with self._lock:
             self._wanted[kind] = repo
 
-    def _switch_models(self, interpreter: Interpreter) -> bool:
-        """Load any model asked for. Returns True if something was reloaded."""
+    def request_pair(self, pair: tuple[str, str]) -> None:
+        """Change the meeting's two languages; the engine thread does it between sentences."""
+        with self._lock:
+            self._wanted["pair"] = tuple(pair)
+
+    def _apply_requests(self, interpreter: Interpreter) -> bool:
+        """Do what the page asked for. Returns True if anything changed, in which
+        case the caller must drop half-heard audio (see _run)."""
+        with self._lock:
+            wanted, self._wanted = self._wanted, {}
+        models = {k: wanted[k] for k in ("asr", "mt") if k in wanted and wanted[k] != self.models[k]}
+        pair = wanted.get("pair")
+        if pair == self.pair:
+            pair = None
+        if not models and not pair:
+            return False
+        if models:
+            self._switch_models(interpreter, models)
+        if pair:
+            self._switch_pair(interpreter, pair)
+        self._warm_up(interpreter)
+        self.hub.emit(self._status(state="paused" if self.paused else "listening", detail=""))
+        return True
+
+    def _switch_models(self, interpreter: Interpreter, wanted: dict[str, str]) -> None:
         import mlx.core as mx
 
         from .asr import QwenAsr
         from .mt import HyMt
 
-        with self._lock:
-            wanted, self._wanted = {k: v for k, v in self._wanted.items() if v != self.models[k]}, {}
-        if not wanted:
-            return False
         loaders = {"asr": QwenAsr, "mt": HyMt}
         for kind, repo in wanted.items():
             previous = self.models[kind]
@@ -288,9 +312,20 @@ class Engine(threading.Thread):
                 log.exception("could not load %s; going back to %s", repo, previous)
                 model = loaders[kind](previous)
             setattr(interpreter, kind, model)
-        self._warm_up(interpreter)
-        self.hub.emit(self._status(state="listening", detail=""))
-        return True
+
+    def _switch_pair(self, interpreter: Interpreter, pair: tuple[str, str]) -> None:
+        """Same models, other languages: quick, nothing is reloaded."""
+        self.hub.emit(self._status(state="loading", detail="Changing languages…"))
+        self.pair = interpreter.pair = pair
+        # A lock on a language that is still in the meeting stays; otherwise the mic
+        # detects and the meeting app speaks the first language, as at startup.
+        self.modes = {ch: mode if mode == "auto" else member(pair, mode) or ("auto" if ch == "mic" else pair[0])
+                      for ch, mode in self.modes.items()}
+        saved = {k: v for k, v in (st.load_saved().get("speak") or {}).items() if k in pair and v}
+        kept = {k: v for k, v in self.speaker.devices.items() if k in pair}
+        self.speaker.devices = {**saved, **kept}  # a new dict: the speaker thread may be reading the old one
+        st.save_choice("langs", ",".join(pair))
+        log.info("languages: %s", " / ".join(pair))
 
     @staticmethod
     def _warm_up(interpreter: Interpreter) -> None:
@@ -316,6 +351,15 @@ class Engine(threading.Thread):
                 detail = "A model is not on this Mac yet. Run once with --download while online."
             self.hub.emit(self._status(state="error", detail=detail))
 
+    def _fetch_missing(self) -> None:
+        def report(done_gb: float, total_gb: float) -> None:
+            self.hub.emit(self._status(
+                state="loading",
+                detail=f"Downloading models (first start only): {done_gb:.1f} of {total_gb:.1f} GB"))
+
+        st.fetch_missing([self.models["asr"], self.models["mt"], st.VAD_REPO], st.Downloads(),
+                         report, stopped=self.stop_event.is_set)
+
     def _load(self) -> tuple[dict, Interpreter]:
         from .asr import QwenAsr
         from .mt import HyMt
@@ -325,7 +369,7 @@ class Engine(threading.Thread):
         self.hub.emit(self._status(state="loading", detail="Loading models…"))
         vads = {ch: SileroVad() for ch in self.modes}  # each channel keeps its own VAD state
         interpreter = Interpreter(QwenAsr(self.models["asr"]), HyMt(self.models["mt"]), self.glossary_file,
-                                  timing_log=cfg.timing_log, merge_gap_s=cfg.merge_gap_s, pair=cfg.pair)
+                                  timing_log=cfg.timing_log, merge_gap_s=cfg.merge_gap_s, pair=self.pair)
         self._warm_up(interpreter)
         if cfg.timing_log:
             cfg.timing_log.parent.mkdir(parents=True, exist_ok=True)
@@ -348,6 +392,10 @@ class Engine(threading.Thread):
         return sources
 
     def _run(self) -> None:
+        if self.cfg.fetch_missing:
+            self._fetch_missing()
+            if self.stop_event.is_set():
+                return
         vads, interpreter = self._load()
         hub = self.hub
         sources = self._sources()
@@ -376,17 +424,21 @@ class Engine(threading.Thread):
         hub.emit(self._status(state="listening", detail=""))
         was_paused = False
         for channel, audio, captured in merged(sources):
-            if self.paused:
-                if not was_paused:  # drop whatever was half-heard; say nothing more
-                    was_paused = True
-                    router = Router(list(sources), echo_gate=gate)
-                    buffers = {ch: np.zeros(0, dtype=np.float32) for ch in sources}
-                    held.clear()
-                continue
-            was_paused = False
-            if self._wanted and self._switch_models(interpreter):
-                resumed_at = time.monotonic()
-            if captured < resumed_at:
+            fresh = False  # True: drop whatever was half-heard and start every channel anew
+            if self._wanted and self._apply_requests(interpreter):  # also while paused
+                fresh = True
+                resumed_at = time.monotonic()  # audio captured during the change is stale
+            if self.paused and not was_paused:
+                fresh = True
+            if fresh:
+                # The channels' clocks restart with the router, so the open lines must go
+                # too, or the next sentence would be glued onto one from before.
+                router = Router(list(sources), echo_gate=gate)
+                buffers = {ch: np.zeros(0, dtype=np.float32) for ch in sources}
+                held.clear()
+                interpreter.reset()
+            was_paused = self.paused
+            if self.paused or captured < resumed_at:
                 continue
             mute_mic = self.cfg.half_duplex and speaker.available
             buf = np.concatenate([buffers[channel], audio])
@@ -531,7 +583,7 @@ def setup_models() -> None:
     """Fetch the default models once (the only step that needs the internet)."""
     from huggingface_hub import snapshot_download
 
-    for repo in (st.DEFAULTS["asr"], st.DEFAULTS["mt"], "mlx-community/silero-vad"):
+    for repo in (st.DEFAULTS["asr"], st.DEFAULTS["mt"], st.VAD_REPO):
         if st.is_downloaded(repo):
             print(f"  already here: {repo}")
             continue
@@ -540,17 +592,24 @@ def setup_models() -> None:
     print("Models are ready. From now on the app works without the internet.")
 
 
-def main() -> None:
-    import uvicorn
+def fetch_model(repo: str) -> None:
+    """Download one model and exit: what the .app runs as its own helper process."""
+    from huggingface_hub import snapshot_download
 
-    ap = argparse.ArgumentParser(description="Live Taiwan Mandarin <-> Japanese subtitles")
+    os.environ.pop("HF_HUB_OFFLINE", None)
+    snapshot_download(repo)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="echo-subbed", description="Live subtitles and translation between two languages")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--device", help="microphone name or number (see --list-devices)")
     ap.add_argument("--list-devices", action="store_true")
     ap.add_argument("--app", help='also capture this app\'s audio, e.g. "zoom" or "teams" (see --list-apps)')
     ap.add_argument("--list-apps", action="store_true")
-    ap.add_argument("--langs", default=",".join(DEFAULT_PAIR), metavar="A,B",
-                    help=f"the two languages of the meeting (default zh,ja). Known: {', '.join(LANGUAGES)}")
+    ap.add_argument("--langs", metavar="A,B",
+                    help="the two languages of the meeting (default: the pair chosen in the page's settings, "
+                         f"else zh,ja). Known: {', '.join(LANGUAGES)}")
     ap.add_argument("--app-lang", help="language spoken on the app channel (default: the first of --langs)")
     ap.add_argument("--mic-lang", default=Config.mic_lang,
                     help="language spoken into the mic (default: auto = detect between the two)")
@@ -579,37 +638,62 @@ def main() -> None:
     ap.add_argument("--setup", action="store_true", help="download the default models, then exit")
     ap.add_argument("--download", action="store_true",
                     help="allow fetching missing models from Hugging Face (otherwise fully offline)")
-    args = ap.parse_args()
+    ap.add_argument("--fetch", metavar="REPO", help=argparse.SUPPRESS)  # the .app's download helper
+    return ap
+
+
+def run_one_shot(args) -> bool:
+    """Flags that do one thing and exit. True if one of them ran."""
+    if args.fetch:
+        fetch_model(args.fetch)
+        return True
     if args.setup:
         setup_models()
-        return
-    try:
-        pair = parse_pair(args.langs)
-    except ValueError as exc:
-        ap.error(f"--langs: {exc}")
-    for flag, value in (("--app-lang", args.app_lang), ("--mic-lang", args.mic_lang)):
-        if value and value not in ("auto", *pair):
-            ap.error(f"{flag} must be auto or one of {', '.join(pair)}")
-    if not args.download:
-        # Never touch the network: use only models already on this Mac.
-        os.environ.setdefault("HF_HUB_OFFLINE", "1")
-
+        return True
     if args.list_devices:
         import sounddevice as sd
 
         print(sd.query_devices())
         print("\nOutputs for --speak:\n" + output_devices())
-        return
+        return True
     if args.list_apps:
         try:
             for a in sorted(list_apps(), key=lambda a: str(a["name"]).lower()):
                 print(f'{a["pid"]:>7}  {a["name"]}')
         except RuntimeError as exc:
             raise SystemExit(PERMISSION_HELP if "TCC" in str(exc) else str(exc))
-        return
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
-    device = int(args.device) if args.device and args.device.isdigit() else args.device
+        return True
+    return False
+
+
+@dataclass
+class Launch:
+    """Everything needed to serve: built by prepare(), run by main() or the menu-bar app."""
+    app: FastAPI
+    engine: Engine
+    host: str
+    port: int
+    url: str
+    share_url: str | None = None
+    code: str | None = None
+
+
+def prepare(ap: argparse.ArgumentParser, args, fetch_missing: bool = False) -> Launch:
     saved = st.load_saved()
+    try:
+        pair = choose_pair(args.langs, saved.get("langs"))
+    except ValueError as exc:
+        ap.error(f"--langs: {exc}")
+    for flag, name in (("--app-lang", "app_lang"), ("--mic-lang", "mic_lang")):
+        value = getattr(args, name)
+        if value and value != "auto":
+            if not member(pair, value):
+                ap.error(f"{flag} must be auto or one of {', '.join(pair)}")
+            setattr(args, name, member(pair, value))  # zh also means Simplified in a zhs meeting
+    if not args.download:
+        # Never touch the network: use only models already on this Mac.
+        os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    device = int(args.device) if args.device and args.device.isdigit() else args.device
     models = {}
     for kind, flag in (("asr", args.asr), ("mt", args.mt)):
         models[kind] = flag or saved.get(kind) or st.DEFAULTS[kind]
@@ -622,21 +706,34 @@ def main() -> None:
         asr=models["asr"], mt=models["mt"], glossary=args.glossary, device=device, file=args.file,
         app=args.app, app_file=args.app_file, pair=pair, mic_lang=args.mic_lang, app_lang=args.app_lang,
         echo_gate=not args.no_echo_gate, speak=speak, voices=voices, voice_rate=args.voice_rate,
-        half_duplex=not args.full_duplex, merge_gap_s=max(0.0, args.merge_gap)))
+        half_duplex=not args.full_duplex, merge_gap_s=max(0.0, args.merge_gap), fetch_missing=fetch_missing))
     url = f"http://127.0.0.1:{args.port}"
-    print(f"\n  Subtitles: {url}", flush=True)
     access, share_url = Access(), None
     if args.share:
         access = Access(new_code())
         share_url = f"http://{lan_address() or '<this Mac>'}:{args.port}"
-        print(f"  For others on this network: {share_url}   access code: {access.code}", flush=True)
+    return Launch(create_app(hub, engine, access, share_url), engine, "0.0.0.0" if args.share else "127.0.0.1",
+                  args.port, url, share_url, access.code)
+
+
+def main() -> None:
+    import uvicorn
+
+    ap = build_parser()
+    args = ap.parse_args()
+    if run_one_shot(args):
+        return
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    launch = prepare(ap, args)
+    print(f"\n  Subtitles: {launch.url}", flush=True)
+    if launch.share_url:
+        print(f"  For others on this network: {launch.share_url}   access code: {launch.code}", flush=True)
     print(flush=True)
     if args.open:
         import webbrowser
 
-        threading.Timer(1.5, webbrowser.open, [url]).start()
-    uvicorn.run(create_app(hub, engine, access, share_url), host="0.0.0.0" if args.share else "127.0.0.1",
-                port=args.port, log_level="warning")
+        threading.Timer(1.5, webbrowser.open, [launch.url]).start()
+    uvicorn.run(launch.app, host=launch.host, port=launch.port, log_level="warning")
 
 
 if __name__ == "__main__":

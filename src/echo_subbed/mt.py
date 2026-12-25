@@ -6,8 +6,8 @@ import time
 from dataclasses import dataclass
 
 from .glossary import Glossary
-from .languages import LANGUAGES
-from .textnorm import to_traditional
+from .languages import LANGUAGES, spoken
+from .textnorm import to_script
 
 # Hy-MT2 wants the target language named in the prompt's own language.
 TARGET_NAMES = {code: lang.mt_zh for code, lang in LANGUAGES.items()}
@@ -26,7 +26,7 @@ def build_prompt(text: str, tgt: str, terms: list[tuple[str, str]] | None = None
     The model card asks for a Chinese prompt when Chinese is one side of the
     pair, and an English prompt between two other languages.
     """
-    if src is not None and "zh" not in (src, tgt):
+    if src is not None and "zh" not in (spoken(src), spoken(tgt)):
         head = ""
         if terms:
             head = "Reference the following translations:\n" + "".join(f"{s} translates to {t}\n" for s, t in terms) + "\n"
@@ -84,6 +84,5 @@ class HyMt:
             pieces.append(step.text)
             count = step.generation_tokens
         out = "".join(pieces).strip()
-        if tgt == "zh":
-            out = to_traditional(out, phrases=True)
+        out = to_script(out, tgt, phrases=True)  # Chinese in the reader's script; other languages untouched
         return MtResult(text=out, ms=(time.perf_counter() - t0) * 1000, tokens=count)
